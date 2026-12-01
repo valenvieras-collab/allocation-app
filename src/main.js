@@ -4,7 +4,19 @@ const fs = require("fs");
 
 const UA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
 const storeFile = () => path.join(app.getPath("userData"), "allocation.json");
-const SHELL_VERSION = 1;
+const SHELL_VERSION = 2;
+/* Carpeta visible de la app (fuera de Library, para que Claude la pueda leer y escribir si la conectás):
+   ~/Albatros Allocation/carteras.json  → copia espejo de tus carteras (se reescribe en cada guardado)
+   ~/Albatros Allocation/resumenes/AAAA-MM-DD.json → resúmenes semanales que muestra la pestaña "Resumen semanal" */
+const dataDir = () => path.join(app.getPath("home"), "Albatros Allocation");
+const summaryDirs = () => [path.join(dataDir(), "resumenes"), path.join(app.getPath("userData"), "resumenes")];
+const SUMMARY_RE = /^\d{4}-\d{2}-\d{2}\.json$/;
+function ensureDataDir() { try { fs.mkdirSync(path.join(dataDir(), "resumenes"), { recursive: true }); } catch (e) {} }
+function writeMirror(data) {
+  try { ensureDataDir(); const f = path.join(dataDir(), "carteras.json"), tmp = f + ".tmp";
+    fs.writeFileSync(tmp, JSON.stringify({ updatedAt: new Date().toISOString(), note: "Copia espejo de Albatros Allocation. No la edites: la app la reescribe en cada guardado.", ...data }, null, 1));
+    fs.renameSync(tmp, f); } catch (e) {}
+}
 const REMOTE = "https://raw.githubusercontent.com/valenvieras-collab/allocation-app/main/renderer/";
 const cacheDir = () => path.join(app.getPath("userData"), "renderer-cache");
 let loadedUI = { version: 0, source: "incluida" };
@@ -53,7 +65,26 @@ function writeStore(data) {
   fs.mkdirSync(path.dirname(f), { recursive: true });
   fs.writeFileSync(tmp, JSON.stringify(data, null, 1));
   fs.renameSync(tmp, f);
+  writeMirror(data);
   return true;
+}
+function listSummaries() {
+  const seen = new Map();
+  for (const d of summaryDirs()) {
+    let names = []; try { names = fs.readdirSync(d); } catch (e) { continue; }
+    for (const n of names) if (SUMMARY_RE.test(n) && !seen.has(n)) seen.set(n, d);
+  }
+  return [...seen.keys()].sort().reverse().map(n => ({ file: n, date: n.slice(0, 10) }));
+}
+function readSummary(name) {
+  if (typeof name !== "string" || !SUMMARY_RE.test(name)) return { ok: false, error: "nombre inválido" };
+  for (const d of summaryDirs()) {
+    const f = path.join(d, name);
+    try { const st = fs.statSync(f); if (st.size > 1024 * 1024) return { ok: false, error: "archivo demasiado grande" };
+      return { ok: true, data: JSON.parse(fs.readFileSync(f, "utf8")) }; }
+    catch (e) { if (e.code !== "ENOENT") return { ok: false, error: e instanceof SyntaxError ? "el archivo no es JSON válido" : String(e.message || e) }; }
+  }
+  return { ok: false, error: "no encontrado" };
 }
 
 async function getJSON(url) {
@@ -78,6 +109,11 @@ async function chart(symbol, range, interval) {
 ipcMain.handle("store:load", () => readStore());
 ipcMain.handle("store:save", (_e, data) => writeStore(data));
 ipcMain.handle("store:path", () => storeFile());
+ipcMain.handle("summaries:list", () => listSummaries());
+ipcMain.handle("summaries:read", (_e, name) => readSummary(name));
+ipcMain.handle("data:dir", () => dataDir());
+ipcMain.handle("data:open", () => { ensureDataDir(); return shell.openPath(dataDir()); });
+ipcMain.handle("link:open", (_e, url) => { try { const u = new URL(String(url)); if (u.protocol !== "https:") return false; shell.openExternal(u.href); return true; } catch (e) { return false; } });
 ipcMain.handle("app:info", () => ({ ...loadedUI, shell: SHELL_VERSION, appVersion: app.getVersion() }));
 
 ipcMain.handle("yahoo:quote", async (_e, symbols) => {
@@ -137,7 +173,7 @@ async function createWindow() {
     webPreferences: { preload: path.join(__dirname, "preload.js"), contextIsolation: true, nodeIntegration: false, sandbox: true }
   });
   win.once("ready-to-show", () => win.show());
-  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: "deny" }; });
+  win.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) shell.openExternal(url); return { action: "deny" }; });
   win.loadFile(path.join(dir, "index.html"));
 }
 
@@ -145,6 +181,8 @@ async function createWindow() {
 app.setPath("userData", path.join(app.getPath("appData"), "Allocation"));
 app.setName("Albatros Allocation");
 app.whenReady().then(() => {
+  ensureDataDir();
+  try { if (fs.existsSync(storeFile())) writeMirror(JSON.parse(fs.readFileSync(storeFile(), "utf8"))); } catch (e) {}
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     { role: "appMenu" }, { role: "editMenu" },
     { label: "Ver", submenu: [{ role: "reload", label: "Recargar" }, { role: "togglefullscreen", label: "Pantalla completa" }, { type: "separator" }, { role: "resetZoom" }, { role: "zoomIn" }, { role: "zoomOut" }] },

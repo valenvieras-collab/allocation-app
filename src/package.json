@@ -1,7 +1,7 @@
 {
   "name": "allocation",
   "productName": "Albatros Allocation",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Asset allocation de la cartera: diagnóstico, riesgo con datos históricos y rebalanceo",
   "main": "main.js",
   "author": "vale",

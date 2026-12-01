@@ -8,5 +8,10 @@ contextBridge.exposeInMainWorld("api", {
   search: (q) => ipcRenderer.invoke("yahoo:search", q),
   exportData: (d) => ipcRenderer.invoke("file:export", d),
   importData: () => ipcRenderer.invoke("file:import"),
-  appInfo: () => ipcRenderer.invoke("app:info")
+  appInfo: () => ipcRenderer.invoke("app:info"),
+  summaries: () => ipcRenderer.invoke("summaries:list"),
+  readSummary: (n) => ipcRenderer.invoke("summaries:read", n),
+  dataDir: () => ipcRenderer.invoke("data:dir"),
+  openDataFolder: () => ipcRenderer.invoke("data:open"),
+  openLink: (u) => ipcRenderer.invoke("link:open", u)
 });

@@ -61,7 +61,8 @@ button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-vis
 .status.warn{background:var(--warn-soft);border-color:var(--warn);color:var(--ink)}
 .status.bad{background:var(--bad-soft);border-color:var(--bad);color:var(--ink)}
 .status .actions{margin-top:8px}
-.kpis{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:18px}
+.kpis{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:18px}
+@media (max-width:1180px){.kpis{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media (max-width:900px){.kpis{grid-template-columns:repeat(3,minmax(0,1fr))}}
 @media (max-width:520px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .kpi{background:var(--panel);padding:12px 14px;min-width:0}
@@ -89,6 +90,19 @@ h1.brand{display:flex;align-items:center;gap:12px}
 .pfbar .lab{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-right:2px}
 .pfbar select.inp{width:auto;min-width:200px;font-weight:600}
 .pfbar .inp.nm{width:220px}
+.sem-head{display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;justify-content:space-between;margin-bottom:16px}
+.sem-head .field{min-width:240px}
+.sem-doc{max-width:860px}
+.sem-doc h2{margin:0 0 4px;font-size:22px}
+.sem-doc .asof{color:var(--muted);font-size:13px;margin:0 0 18px}
+.sem-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:10px;overflow:hidden;margin-bottom:22px}
+.sem-kpis .kpi .v{white-space:normal}
+.sem-sec{margin:0 0 22px}
+.sem-sec h3{font-size:16px;margin:0 0 8px}
+.sem-sec p{margin:0 0 10px;line-height:1.6;max-width:72ch}
+.sem-sec ul{margin:0 0 10px;padding-left:20px;line-height:1.6;max-width:72ch}
+.sem-src a{color:var(--accent);cursor:pointer;text-decoration:underline;text-underline-offset:2px}
+.sem-src li{margin-bottom:4px}
 .pfbar .info{color:var(--muted);font-size:13px;margin-left:auto}
 h1.brand img{height:32px;width:auto}
 svg .ax{fill:var(--faint);font-size:11px;font-family:var(--f-mono)}
@@ -208,6 +222,7 @@ details summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px
     <button class="tab" role="tab" aria-selected="false" data-tab="perf" id="t-perf">Performance</button>
     <button class="tab" role="tab" aria-selected="false" data-tab="perfil" id="t-perfil">Perfil y AA estratégico</button>
     <button class="tab" role="tab" aria-selected="false" data-tab="rfx" id="t-rfx">Renta fija</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="sem" id="t-sem">Resumen semanal</button>
   </div>
 
   <section id="v-cartera" role="tabpanel"></section>
@@ -219,6 +234,7 @@ details summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px
   <section id="v-perf" role="tabpanel" hidden></section>
   <section id="v-perfil" role="tabpanel" hidden></section>
   <section id="v-rfx" role="tabpanel" hidden></section>
+  <section id="v-sem" role="tabpanel" hidden></section>
 
   <section class="panel" id="readingPanel" style="margin-top:16px" hidden>
     <div style="display:flex;justify-content:space-between;gap:10px;align-items:center;margin-bottom:8px">
@@ -361,7 +377,8 @@ function render(){
   $("exampleBanner").hidden=!ex;
   $("exampleActions").hidden=!canWrite;
   const ct=cashTotal();
-  $("subtitle").textContent = (list.length||ct)? ("Valor total "+usd(total+ct)+" · invertido "+usd(total)+(ct?" · efectivo "+usd(ct):"")+" · "+list.length+" posiciones") : "Cartera en US$ · diagnóstico, riesgo y rebalanceo";
+  const cc=costTotals(list);
+  $("subtitle").textContent = (list.length||ct)? ("Valor actual "+usd(total)+(cc.n?" · invertido "+usd(cc.cost)+" · resultado "+(cc.usd>=0?"+":"−")+usd(Math.abs(cc.usd))+" ("+pctS(cc.pct,1)+")":"")+(ct?" · efectivo "+usd(ct):"")+" · "+list.length+" posiciones") : "Cartera en US$ · diagnóstico, riesgo y rebalanceo";
   renderCartera(list,total);
   renderDiag(list,total,R);
   renderRiesgo(list,total,R);
@@ -374,15 +391,19 @@ function renderKpis(list,total,R){
   const top=list[0];
   const classes=group(list,h=>h.assetClass);
   const rvW=(classes.find(c=>c[0]==="rv")||[0,0])[1];
+  const ct=costTotals(list);
+  const resV=ct.n?((ct.usd>=0?"+":"−")+usd(Math.abs(ct.usd))):"—";
+  const resS=ct.n?(pctS(ct.pct,1)+" · invertido "+usd(ct.cost)+(ct.n<ct.of?" ("+ct.n+"/"+ct.of+" con compra)":"")):(list.length?"cargá el precio de compra en Editar":"sin posiciones");
   const items=[
-    ["Valor invertido", list.length?usd(total):"—", cashTotal()>0?"+ "+usd(cashTotal())+" en efectivo":(list.length?"sin efectivo cargado":"sin posiciones")],
+    ["Valor actual", list.length?usd(total):"—", cashTotal()>0?"+ "+usd(cashTotal())+" en efectivo":(list.length?"sin efectivo cargado":"sin posiciones")],
+    ["Resultado vs. compra", resV, resS, ct.n?(ct.usd>=0?"pos":"neg"):""],
     ["Renta variable", list.length?pct(rvW,0):"—", "del total"],
     ["Mayor posición", top?lblShort(top):"—", top?pct(top.w,1):""],
     ["N efectivo", list.length?fmt(R.effN,1):"—", "posiciones equivalentes"],
     ["Volatilidad", list.length?pct(R.sigP,1):"—", R.nHist>=2?"anual, histórico "+rangeTxt():"anual, modelo"],
     ["Beta vs S&P 500", list.length?fmt(R.betaP,2):"—", "ponderada"]
   ];
-  items.forEach(([l,v,s])=>{const d=el("div",{class:"kpi"});d.append(el("div",{class:"l"},l),el("div",{class:"v"},v),el("div",{class:"s"},s));k.append(d);});
+  items.forEach(([l,v,s,c])=>{const d=el("div",{class:"kpi"});d.append(el("div",{class:"l"},l),el("div",{class:"v"+(c?" "+c:"")},v),el("div",{class:"s"},s));k.append(d);});
 }
 function emptyState(container){
   const p=el("div",{class:"panel empty"});
@@ -662,6 +683,12 @@ let sheetCtl=null;
 function stripCalc(h){const o={...h};delete o.value;delete o.w;return o;}
 const numF=v=>{const x=parseFloat(String(v??"").replace(",","."));return Number.isFinite(x)?x:null;};
 const numIn=v=>{const x=parseFloat(String(v??"").replace(/\./g,"").replace(",","."));return Number.isFinite(x)?x:null;};
+/* Resultado contra el precio promedio de compra (campo cost, en la moneda de cotización; en bonos, % del nominal). */
+function costTotals(list){
+  const wc=list.filter(h=>pnl(h));
+  const cost=wc.reduce((s,h)=>s+pnl(h).costUsd,0), val=wc.reduce((s,h)=>s+h.value,0);
+  return {n:wc.length,of:list.length,cost,val,usd:val-cost,pct:cost>0?val/cost-1:NaN};
+}
 function pnl(h){
   const c=Number(h.cost), p=Number(h.price), q=Number(h.qty);
   if(!(c>0)||!(p>0)||!(q>0)||h.mode==="amount") return null;
@@ -694,7 +721,7 @@ function openSheet(h,mode){
   const second=el("div",{class:"grid-f"});
   const fCost=inp("f-cost",d.cost||"",{n:1,mode:"decimal",ph:"opcional"});
   const fBpx=inp("f-bpx",d.pricePer&&d.price?d.price:"",{n:1,mode:"decimal",ph:"98,50"});
-  const cf=fld("f-cost","Precio de compra (opcional)",fCost,"Para ver la ganancia o pérdida");
+  const cf=fld("f-cost","Precio promedio de compra",fCost,"Opcional. Si compraste en varias veces, el promedio ponderado. Con él se calcula lo invertido y el resultado");
   const bf=fld("f-bpx","Precio actual (% del nominal)",fBpx,"Yahoo no publica precios de bonos");
   const fBuy=inp("f-buy",d.buyDate||"",{type:"date"});fBuy.max=new Date().toISOString().slice(0,10);
   const buyf=fld("f-buy","Fecha de compra (opcional)",fBuy,"Se muestra en Cartera y en Performance");
@@ -709,7 +736,7 @@ function openSheet(h,mode){
     qf.querySelector(".hint").textContent=k==="cash"?"En la moneda elegida":k==="bond"?"Ej.: 10000 = US$ 10.000 nominales":"Las que compraste; el valor se calcula con el último precio";
     cf.hidden=k==="cash"; buyf.hidden=k==="cash"; bnf.hidden=k!=="bond";
     if(k==="bond"&&!touched.has("f-bname")&&isNew&&b&&b.kind==="ibkr")fBName.value=bondName(BOND_ISSUERS[b.issuer]||b.issuer,b.coupon,b.maturity);
-    cf._label.textContent=k==="bond"?"Precio de compra (% del nominal, opcional)":"Precio de compra por acción (opcional)";
+    cf._label.textContent=k==="bond"?"Precio promedio de compra (% del nominal)":"Precio promedio de compra por acción";
     bf.hidden=k!=="bond";
     tHint.textContent=b&&b.kind==="ibkr"?"Bono: "+bondName(BOND_ISSUERS[b.issuer]||b.issuer,b.coupon,b.maturity)+" · "+b.sector:b?"Código "+b.kind.toUpperCase()+": se buscará el bono":k==="cash"?"":"Bonos: como los muestra IBKR (emisor cupón vencimiento) o ISIN";
   }
@@ -1147,10 +1174,10 @@ function renderPerf(list,total){
   // P&L by cost
   const withCost=list.filter(h=>pnl(h));
   if(withCost.length){
-    const pp=panel("Resultado según tu precio de compra");const t=el("table");const hr=el("tr");["Activo","Compra","Invertido US$","Valor US$","Resultado US$","Rentabilidad"].forEach((x,i)=>hr.append(el("th",i?{class:"n"}:{},x)));t.append(hr);
+    const pp=panel("Resultado contra el precio promedio de compra");const t=el("table");const hr=el("tr");["Activo","Compra","Invertido US$","Valor US$","Resultado US$","Rentabilidad"].forEach((x,i)=>hr.append(el("th",i?{class:"n"}:{},x)));t.append(hr);
     let inv=0,val=0;withCost.forEach(h=>{const pl=pnl(h);inv+=pl.costUsd;val+=h.value;const tr=el("tr");const dd=h.buyDate?Math.round((Date.now()-new Date(h.buyDate+"T12:00:00"))/864e5):null;const fc=el("td",{class:"n"},h.buyDate?isoToEs(h.buyDate):"—");if(dd!=null&&dd>=0)fc.append(el("div",{class:"src"},fmt(dd,0)+" días"+(dd>=365?" · "+pctS(Math.pow(1+pl.pct,365/dd)-1,1)+" anual":"")));tr.append(el("td",{class:"tk"},lblShort(h)),fc,el("td",{class:"n"},fmt(pl.costUsd,0)),el("td",{class:"n"},fmt(h.value,0)),el("td",{class:"n "+(pl.usd>=0?"pos":"neg")},(pl.usd>=0?"+":"−")+fmt(Math.abs(pl.usd),0)),el("td",{class:"n "+(pl.pct>=0?"pos":"neg")},pctS(pl.pct,1)));t.append(tr);});
     const tr=el("tr");tr.style.fontWeight="600";tr.append(el("td",{},"Total"),el("td"),el("td",{class:"n"},fmt(inv,0)),el("td",{class:"n"},fmt(val,0)),el("td",{class:"n "+(val-inv>=0?"pos":"neg")},(val-inv>=0?"+":"−")+fmt(Math.abs(val-inv),0)),el("td",{class:"n "+(val>=inv?"pos":"neg")},pctS(val/inv-1,1)));t.append(tr);
-    const sc=el("div",{class:"scroll"});sc.append(t);pp.append(sc);pp.append(el("p",{class:"note"},"Solo las posiciones con precio de compra cargado (Editar → Precio de compra). La rentabilidad anual se muestra a partir de un año de tenencia."));v.append(pp);
+    const sc=el("div",{class:"scroll"});sc.append(t);pp.append(sc);pp.append(el("p",{class:"note"},"Invertido = cantidad × precio promedio de compra; valor = cantidad × último precio. Solo las posiciones con precio de compra cargado (Editar → Precio promedio de compra). La rentabilidad anual se muestra a partir de un año de tenencia."));v.append(pp);
   }
   const A=histAssets(list);const cash=list.filter(h=>h.assetClass==="cash");
   if(!A.length||!BENCH){needHist(v,"La evaluación de performance necesita la historia de precios de tus activos y del benchmark. Se descarga al abrir la app o con «Actualizar precios».");return;}
@@ -1300,10 +1327,53 @@ function renderRF(list,total){
 }
 
 /* ---------- tabs ---------- */
-document.querySelectorAll(".tab").forEach(t=>t.addEventListener("click",()=>{tab=t.dataset.tab;document.querySelectorAll(".tab").forEach(x=>x.setAttribute("aria-selected",String(x===t)));["cartera","diag","riesgo","rebal","mkz","idx","perf","perfil","rfx"].forEach(k=>$("v-"+k).hidden=k!==tab);try{localStorage.setItem("alloc-tab",tab);}catch(e){}}));
+document.querySelectorAll(".tab").forEach(t=>t.addEventListener("click",()=>{tab=t.dataset.tab;document.querySelectorAll(".tab").forEach(x=>x.setAttribute("aria-selected",String(x===t)));["cartera","diag","riesgo","rebal","mkz","idx","perf","perfil","rfx","sem"].forEach(k=>$("v-"+k).hidden=k!==tab);if(tab==="sem")loadSem();try{localStorage.setItem("alloc-tab",tab);}catch(e){}}));
 try{const saved=localStorage.getItem("alloc-tab");if(saved&&$("t-"+saved))$("t-"+saved).click();}catch(e){}
 $("btnAdd").onclick=()=>openSheet(null);
 
+/* ---------- resumen semanal (archivos resumenes/AAAA-MM-DD.json) ---------- */
+let semList=null, semSel=null;
+const sStr=x=>typeof x==="string"?x:(typeof x==="number"&&Number.isFinite(x)?String(x):"");
+const sArr=x=>Array.isArray(x)?x:[];
+function dateEs(iso){const m=/^(\d{4})-(\d{2})-(\d{2})$/.exec(iso||"");return m?`${m[3]}/${m[2]}/${m[1]}`:iso;}
+async function loadSem(force){
+  const v=$("v-sem");
+  if(!window.api||!window.api.summaries){v.innerHTML="";const p=el("div",{class:"panel"});p.append(el("h2",{},"Resumen semanal"),el("p",{},"Esta pestaña necesita la versión 1.2 de la app (lee los resúmenes desde la carpeta de la app). Pedile a Claude el instalador nuevo y reinstalala; tus carteras no se pierden."));v.append(p);return;}
+  if(semList&&!force){renderSem();return;}
+  try{semList=await window.api.summaries();}catch(e){semList=[];}
+  if(!semList.some(x=>x.file===semSel))semSel=semList[0]?semList[0].file:null;
+  renderSem();
+}
+async function renderSem(){
+  const v=$("v-sem");v.innerHTML="";
+  const head=el("div",{class:"sem-head"});
+  const left=el("div",{class:"field"});
+  if(semList.length){left.append(el("label",{for:"sem-sel"},"Semana"));const s=el("select",{id:"sem-sel",class:"inp"});semList.forEach(x=>{const o=el("option",{value:x.file},"Lunes "+dateEs(x.date));if(x.file===semSel)o.selected=true;s.append(o);});s.onchange=()=>{semSel=s.value;renderSem();};left.append(s);}
+  const acts=el("div",{class:"actions"});
+  const r=el("button",{class:"btn small"},"Buscar resúmenes nuevos");r.onclick=()=>loadSem(true);
+  const f=el("button",{class:"btn small"},"Abrir carpeta");f.onclick=()=>window.api.openDataFolder();
+  acts.append(r,f);head.append(left,acts);v.append(head);
+  if(!semList.length){const p=el("div",{class:"panel empty"});p.append(el("h2",{},"Todavía no hay resúmenes"));let dir="la carpeta Albatros Allocation de tu usuario";try{dir=await window.api.dataDir();}catch(e){}
+    p.append(el("p",{},"Cada lunes la tarea programada deja un archivo AAAA-MM-DD.json en "+dir+"/resumenes. Cuando aparezca, tocá «Buscar resúmenes nuevos»."));v.append(p);return;}
+  const box=el("div",{class:"panel"});v.append(box);
+  let res;try{res=await window.api.readSummary(semSel);}catch(e){res={ok:false,error:String(e)};}
+  if(!res||!res.ok||!res.data||typeof res.data!=="object"){box.append(el("div",{class:"status bad"},"No se pudo leer "+semSel+": "+((res&&res.error)||"formato inválido")+"."));return;}
+  const d=res.data, doc=el("div",{class:"sem-doc"});box.append(doc);
+  doc.append(el("h2",{},sStr(d.title)||("Semana del "+dateEs(sStr(d.date)||semSel.slice(0,10)))));
+  if(sStr(d.asof))doc.append(el("p",{class:"asof"},sStr(d.asof)));
+  const pf=sArr(d.portfolio).filter(x=>x&&typeof x==="object");
+  if(pf.length){const g=el("div",{class:"sem-kpis"});pf.slice(0,12).forEach(x=>{const k=el("div",{class:"kpi"});const val=sStr(x.value);const sign=/^[+]/.test(val)?" pos":/^[−-]/.test(val)?" neg":"";k.append(el("div",{class:"l"},sStr(x.label)),el("div",{class:"v"+sign},val),el("div",{class:"s"},sStr(x.sub)));g.append(k);});doc.append(g);}
+  sArr(d.sections).filter(x=>x&&typeof x==="object").forEach(sec=>{const w=el("section",{class:"sem-sec"});if(sStr(sec.title))w.append(el("h3",{},sStr(sec.title)));
+    sArr(sec.paragraphs).map(sStr).filter(Boolean).forEach(t=>w.append(el("p",{},t)));
+    const bl=sArr(sec.bullets).map(sStr).filter(Boolean);if(bl.length){const ul=el("ul");bl.forEach(t=>ul.append(el("li",{},t)));w.append(ul);}
+    doc.append(w);});
+  const src=sArr(d.sources).filter(x=>x&&typeof x==="object");
+  if(src.length){const w=el("section",{class:"sem-sec sem-src"});w.append(el("h3",{},"Fuentes"));const ul=el("ul");
+    src.forEach(x=>{const li=el("li");const lab=sStr(x.label)||sStr(x.url);let ok=false;try{ok=new URL(sStr(x.url)).protocol==="https:";}catch(e){}
+      if(ok){const a=el("a",{href:"#",title:sStr(x.url)},lab);a.onclick=e=>{e.preventDefault();window.api.openLink(sStr(x.url));};li.append(a);}else li.append(document.createTextNode(lab));ul.append(li);});
+    w.append(ul);doc.append(w);}
+  doc.append(el("p",{class:"note"},"Resumen generado por la tarea programada de los lunes. Es análisis, no una recomendación de inversión."));
+}
 /* ---------- boot ---------- */
 render();
 function setStatus(txt,kind){const s=$("status");if(!txt){s.hidden=true;return;}s.hidden=false;s.className="status"+(kind?" "+kind:"");s.textContent=txt;}
