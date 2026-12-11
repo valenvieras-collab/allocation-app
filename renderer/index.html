@@ -134,6 +134,46 @@ details summary{list-style-position:inside}
 .bar-row.flag .lb{color:var(--warn);font-weight:600}
 .legend{display:flex;flex-wrap:wrap;gap:8px 16px;font-size:13px}
 .legend span{display:inline-flex;align-items:center;gap:6px}
+#printReport{display:none}
+@media print{
+  @page{size:A4;margin:14mm 13mm}
+  body{background:#fff!important}
+  body>*:not(#printReport){display:none!important}
+  #printReport{display:block!important}
+}
+#printReport{font-family:Inter,-apple-system,"Helvetica Neue",Arial,sans-serif;color:#1B2433;background:#fff;font-size:10.5pt;line-height:1.45;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+#printReport .rp-head{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;border-bottom:2px solid #0E6E62;padding-bottom:10px;margin-bottom:14px}
+#printReport .rp-head img{height:34px;display:block;margin-bottom:6px}
+#printReport h1{font-size:20pt;margin:0;color:#13233F;letter-spacing:-.3px}
+#printReport .rp-meta{text-align:right;font-size:9.5pt;color:#5B6577;line-height:1.6}
+#printReport .rp-meta b{color:#1B2433}
+#printReport h2{font-size:12pt;color:#13233F;margin:16px 0 8px;padding-bottom:4px;border-bottom:1px solid #DDE2EA;break-after:avoid}
+#printReport .rp-kpis{display:grid;grid-template-columns:repeat(5,1fr);border:1px solid #DDE2EA;border-radius:6px;overflow:hidden}
+#printReport .rp-kpis>div{padding:8px 10px;border-right:1px solid #DDE2EA}#printReport .rp-kpis>div:last-child{border-right:0}
+#printReport .rp-kpis .l{font-size:7.5pt;text-transform:uppercase;letter-spacing:.06em;color:#6B7487}
+#printReport .rp-kpis .v{font-size:13pt;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums}
+#printReport .rp-kpis .s{font-size:8pt;color:#6B7487}
+#printReport .pos{color:#1E7A4C}#printReport .neg{color:#B3261E}
+#printReport .rp-comp{display:grid;grid-template-columns:200px 1fr;gap:18px;align-items:center;break-inside:avoid}
+#printReport .rp-comp svg{width:200px;height:200px}
+#printReport table{width:100%;border-collapse:collapse;font-size:9pt;font-variant-numeric:tabular-nums}
+#printReport th{text-align:left;font-size:7.5pt;text-transform:uppercase;letter-spacing:.05em;color:#6B7487;font-weight:600;border-bottom:1px solid #C9D0DB;padding:5px 6px}
+#printReport td{padding:5px 6px;border-bottom:1px solid #EEF1F5;vertical-align:top}
+#printReport td.n,#printReport th.n{text-align:right;white-space:nowrap}
+#printReport tr{break-inside:avoid}
+#printReport .tk{font-weight:700}#printReport .nm{color:#6B7487;font-size:8pt}
+#printReport .dotc{display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:6px;vertical-align:1px}
+#printReport .rp-3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;break-inside:avoid}
+#printReport .bar{display:grid;grid-template-columns:minmax(0,1fr) 56px 50px;white-space:nowrap;gap:6px;align-items:center;font-size:8.8pt;margin:3px 0}
+#printReport .bar i{display:block;height:6px;border-radius:3px;background:#0E6E62}
+#printReport .bar .tr{background:#EEF1F5;border-radius:3px}
+#printReport .bar span:last-child{text-align:right;font-variant-numeric:tabular-nums}
+#printReport .rp-risk{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;break-inside:avoid}
+#printReport .rp-risk>div{border:1px solid #DDE2EA;border-radius:6px;padding:8px 10px}
+#printReport .rp-risk .v{font-size:12.5pt;font-weight:700}
+#printReport .rp-note{background:#F3F6F9;border-left:3px solid #0E6E62;padding:8px 12px;white-space:pre-wrap;break-inside:avoid}
+#printReport .rp-small{font-size:8pt;color:#6B7487;margin-top:6px}
+#printReport .rp-disc{margin-top:18px;padding-top:8px;border-top:1px solid #DDE2EA;font-size:7.8pt;color:#6B7487;line-height:1.5}
 .pie-wrap{display:grid;grid-template-columns:260px minmax(0,1fr);gap:28px;align-items:center}
 .pie svg{width:260px;height:260px;display:block}
 .pie path{transition:opacity .15s}.pie svg:hover path{opacity:.55}.pie svg path:hover{opacity:1}
@@ -206,6 +246,7 @@ details summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px
       <button class="btn" id="btnAsk" hidden>Pedir lectura a Claude</button>
       <button class="btn" id="btnImport" title="Importar una copia de la cartera">Importar</button>
       <button class="btn" id="btnExport" title="Guardar una copia de todas las carteras">Exportar</button>
+      <button class="btn" id="btnReport" title="Informe de la cartera abierta para mandar a un cliente">Informe PDF</button>
       <button class="btn" id="btnRefresh">Actualizar precios</button>
       <button class="btn primary" id="btnAdd" hidden>Agregar activo</button>
     </div>
@@ -1371,6 +1412,103 @@ document.querySelectorAll(".tab").forEach(t=>t.addEventListener("click",()=>{tab
 try{const saved=localStorage.getItem("alloc-tab");if(saved&&$("t-"+saved))$("t-"+saved).click();}catch(e){}
 $("btnAdd").onclick=()=>openSheet(null);
 
+/* ---------- informe para clientes (PDF vía diálogo de impresión) ---------- */
+function openReportSheet(){
+  const {list}=rows();
+  if(!list.length&&!cashTotal()){toast("La cartera está vacía");return;}
+  const root=$("sheetRoot");root.innerHTML="";
+  const prefs=STORE.reportPrefs||(STORE.reportPrefs={advisor:"",clients:{}});prefs.clients=prefs.clients||{};
+  const pid=STORE.pf?STORE.pf.current:"main";const cur=STORE.pf?pfCur():{name:"Cartera"};
+  const shade=el("div",{class:"shade"});const s=el("div",{class:"sheet",role:"dialog","aria-modal":"true","aria-labelledby":"rp-title"});
+  const close=()=>{root.innerHTML="";document.removeEventListener("keydown",esc);};const esc=e=>{if(e.key==="Escape")close();};document.addEventListener("keydown",esc);shade.onclick=close;
+  const hd=el("header");hd.append(el("h2",{id:"rp-title",style:"margin:0"},"Informe PDF · "+cur.name));const x=el("button",{class:"btn small"},"Cerrar");x.onclick=close;hd.append(x);
+  const body=el("div",{class:"body"});
+  const f=(id,label,input,hint)=>{const w=el("div",{class:"field"});w.append(el("label",{for:id},label),input);if(hint)w.append(el("span",{class:"hint"},hint));return w;};
+  const iCli=el("input",{id:"rp-cli",class:"inp",value:prefs.clients[pid]||"",placeholder:"Ej.: Juan Pérez",autocomplete:"off"});
+  const iAdv=el("input",{id:"rp-adv",class:"inp",value:prefs.advisor||"",placeholder:"Tu nombre",autocomplete:"off"});
+  const iNote=el("textarea",{id:"rp-note",class:"inp",rows:"5",placeholder:"Comentario para el cliente (opcional): qué cambió, qué estás mirando, próximos pasos…"});iNote.value=(prefs.notes&&prefs.notes[pid])||"";
+  const chk=(id,label,on)=>{const w=el("label",{class:"small",style:"display:flex;gap:8px;align-items:center"});const c=el("input",{type:"checkbox",id});c.checked=on;w.append(c,document.createTextNode(label));return [w,c];};
+  const [wRes,cRes]=chk("rp-res","Incluir resultado contra el precio de compra",prefs.showRes!==false);
+  const [wRisk,cRisk]=chk("rp-risk","Incluir riesgo estimado (volatilidad, beta, pérdida en un mal año)",prefs.showRisk!==false);
+  const [wPf,cPf]=chk("rp-pf","Incluir perfil de riesgo y asset allocation estratégico",prefs.showPf!==false);
+  body.append(f("rp-cli","Preparado para",iCli),f("rp-adv","Preparado por",iAdv,"Se recuerda para los próximos informes"),f("rp-note","Comentario",iNote),wRes,wRisk,wPf,
+    el("p",{class:"note",style:"margin:0"},"Al tocar «Generar PDF» se abre el diálogo de impresión de la Mac: abajo a la izquierda elegí «PDF → Guardar como PDF». El informe sale en hoja A4, en colores claros, con los precios de la última actualización."));
+  const ft=el("footer");const go=el("button",{class:"btn primary"},"Generar PDF");ft.append(el("span"),go);
+  go.onclick=()=>{prefs.advisor=iAdv.value.trim();prefs.clients[pid]=iCli.value.trim();prefs.notes=prefs.notes||{};prefs.notes[pid]=iNote.value;prefs.showRes=cRes.checked;prefs.showRisk=cRisk.checked;prefs.showPf=cPf.checked;persist();
+    buildReport({client:iCli.value.trim(),advisor:iAdv.value.trim(),note:iNote.value.trim(),showRes:cRes.checked,showRisk:cRisk.checked,showPf:cPf.checked,name:cur.name});close();
+    setTimeout(()=>{try{window.print();}catch(e){toast("No se pudo abrir el diálogo de impresión");}},150);};
+  s.append(hd,body,ft);root.append(shade,s);iCli.focus();
+}
+function buildReport(o){
+  const {list,total}=rows();const R=risk(list);const cc=costTotals(list);const ct=cashTotal();
+  let r=$("printReport");if(!r){r=el("div",{id:"printReport"});document.body.append(r);}r.innerHTML="";
+  const today=new Date().toLocaleDateString("es-UY",{day:"2-digit",month:"2-digit",year:"numeric"});
+  const pd=list.map(h=>h.priceDate).filter(Boolean).sort().pop();
+  // encabezado
+  const head=el("div",{class:"rp-head"});const left=el("div");const lg=document.querySelector("h1.brand img");if(lg){const im=el("img",{src:lg.src,alt:""});left.append(im);}
+  left.append(el("h1",{},"Informe de cartera"),el("div",{style:"font-size:11.5pt;color:#5B6577;margin-top:2px"},o.name));
+  const meta=el("div",{class:"rp-meta"});const ml=(k,v)=>{if(!v)return;const d=el("div");d.append(document.createTextNode(k+" "),el("b",{},v));meta.append(d);};
+  ml("Preparado para:",o.client);ml("Preparado por:",o.advisor);ml("Fecha:",today);meta.append(el("div",{},"Valores en dólares estadounidenses"));
+  head.append(left,meta);r.append(head);
+  // KPIs
+  const k=el("div",{class:"rp-kpis"});const kp=(l,v,sub,c)=>{const d=el("div");d.append(el("div",{class:"l"},l),el("div",{class:"v"+(c?" "+c:"")},v),el("div",{class:"s"},sub||""));k.append(d);};
+  kp("Valor de la cartera",usd(total+ct),ct?"incluye "+usd(ct)+" en efectivo":"");
+  kp("Invertido en activos",usd(total),list.length+" posiciones");
+  if(o.showRes&&cc.n){kp("Costo de compra",usd(cc.cost),cc.n<cc.of?cc.n+" de "+cc.of+" posiciones":"");kp("Resultado",(cc.usd>=0?"+":"−")+usd(Math.abs(cc.usd)),pctS(cc.pct,1)+" sobre el costo",cc.usd>=0?"pos":"neg");}
+  else{kp("Mayor posición",list[0]?lbl(list[0]):"—",list[0]?pct(list[0].w,1):"");kp("Renta variable",pct(list.filter(h=>h.assetClass==="rv").reduce((a,h)=>a+h.w,0),0),"de lo invertido");}
+  kp("Efectivo",ct?usd(ct):"—",ct?pct(ct/(total+ct),1)+" del total":"sin efectivo");
+  r.append(k);
+  // composición
+  if(list.length){
+    r.append(el("h2",{},"Composición"));const comp=el("div",{class:"rp-comp"});const rowsP=pieData(list);const pie=pieChart(rowsP);
+    pie.querySelectorAll("path").forEach(p=>p.setAttribute("stroke","#fff"));comp.append(pie);
+    const t=el("table");const hr=el("tr");["Activo","Valor US$","Peso"].forEach((x,i)=>hr.append(el("th",i?{class:"n"}:{},x)));t.append(hr);
+    rowsP.forEach(x=>{const tr=el("tr");const a=el("td");const d=el("span",{class:"dotc"});d.style.background=x.color;a.append(d,el("span",{class:"tk"},x.label));if(x.name&&x.name!==x.label)a.append(el("span",{class:"nm"}," "+x.name));tr.append(a,el("td",{class:"n"},fmt(x.value,0)),el("td",{class:"n"},pct(x.w,1)));t.append(tr);});
+    comp.append(t);r.append(comp);
+  }
+  // detalle
+  r.append(el("h2",{},"Detalle de posiciones"));
+  const t=el("table");const hr=el("tr");const cols=[["Activo"],["Clase · sector"],["Cantidad","n"],["Precio","n"],["Valor US$","n"],["Peso","n"]];
+  if(o.showRes)cols.push(["Precio de compra","n"],["Resultado","n"]);cols.forEach(([x,c])=>hr.append(el("th",c?{class:c}:{},x)));t.append(hr);
+  list.forEach(h=>{const tr=el("tr");const a=el("td");a.append(el("div",{class:"tk"},lbl(h)));if(h.vehicle!=="Bono"&&h.name)a.append(el("div",{class:"nm"},h.name));if(h.buyDate)a.append(el("div",{class:"nm"},"Compra: "+isoToEs(h.buyDate)));
+    const per=Number(h.pricePer)||1;
+    tr.append(a,el("td",{},(CLASSES[h.assetClass]||CLASSES.otros).label+(h.sector?" · "+h.sector:"")),el("td",{class:"n"},h.mode==="qty"?fmt(Number(h.qty),per===100?0:(Number(h.qty)%1?4:0)):"—"),
+      el("td",{class:"n"},h.price>0?fmt(Number(h.price),2)+(h.currency&&h.currency!=="USD"?" "+h.currency:""):"—"),el("td",{class:"n"},fmt(h.value,0)),el("td",{class:"n"},pct(h.w,1)));
+    if(o.showRes){const pl=pnl(h);tr.append(el("td",{class:"n"},Number(h.cost)>0?fmt(Number(h.cost),2):"—"));const c=el("td",{class:"n"+(pl?(pl.usd>=0?" pos":" neg"):"")});c.textContent=pl?pctS(pl.pct,1):"—";if(pl)c.append(el("div",{class:"nm"},(pl.usd>=0?"+":"−")+fmt(Math.abs(pl.usd),0)));tr.append(c);}
+    t.append(tr);});
+  const tot=el("tr");tot.style.fontWeight="700";tot.append(el("td",{},"Total"),el("td"),el("td"),el("td"),el("td",{class:"n"},fmt(total,0)),el("td",{class:"n"},"100 %"));
+  if(o.showRes){tot.append(el("td",{class:"n"},cc.n?fmt(cc.cost,0):"—"));const c=el("td",{class:"n"+(cc.n?(cc.usd>=0?" pos":" neg"):"")},cc.n?pctS(cc.pct,1):"—");tot.append(c);}
+  t.append(tot);r.append(t);
+  if(o.showRes)r.append(el("p",{class:"rp-small"},"Precio de compra: precio promedio ponderado. Resultado = valor actual contra el costo; no incluye dividendos, cupones cobrados ni comisiones."+(pd?" Precios al "+pd+".":"")));
+  // distribución
+  r.append(el("h2",{},"Distribución"));const d3=el("div",{class:"rp-3"});
+  const bars=(title,entries)=>{const w=el("div");w.append(el("div",{style:"font-weight:600;margin-bottom:4px"},title));const top=Math.max(...entries.map(e=>e[1]),.0001);
+    entries.slice(0,8).forEach(([k2,v])=>{const b=el("div",{class:"bar"});const tr=el("span",{class:"tr"});const i=el("i");i.style.width=(v/top*100).toFixed(1)+"%";tr.append(i);b.append(el("span",{},k2),tr,el("span",{},pct(v,1)));w.append(b);});return w;};
+  d3.append(bars("Clase de activo",group(list,h=>(CLASSES[h.assetClass]||CLASSES.otros).label)),bars("Sector",group(list,h=>h.sector)),bars("Región",group(list,h=>h.region)));r.append(d3);
+  // riesgo
+  if(o.showRisk&&list.length&&Number.isFinite(R.sigP)){
+    r.append(el("h2",{},"Riesgo estimado"));const rk=el("div",{class:"rp-risk"});
+    const rb=(l,v,sub)=>{const d=el("div");d.append(el("div",{class:"rp-small",style:"margin:0"},l),el("div",{class:"v"},v),el("div",{class:"rp-small",style:"margin:0"},sub));rk.append(d);};
+    rb("Volatilidad anual",pct(R.sigP,1),"desvío estándar");rb("Beta vs. S&P 500",fmt(R.betaP,2),R.betaP>1?"más sensible que el mercado":"menos sensible que el mercado");
+    rb("Pérdida en un mal año","≈ "+pct(1.645*R.sigP,0),"≈ US$ "+fmt(1.645*R.sigP*total,0)+" (1 año de cada 20)");rb("Diversificación",fmt(R.effN,1),"posiciones equivalentes");
+    r.append(rk);r.append(el("p",{class:"rp-small"},"Estimaciones de modelo a partir de precios históricos; no son una predicción. La pérdida en un mal año supone retornos con distribución normal (95 % de confianza)."));
+  }
+  // perfil
+  const prof=cfg.profile&&cfg.profile.label;
+  if(o.showPf&&prof&&list.length){
+    r.append(el("h2",{},"Perfil de riesgo y asset allocation estratégico"));
+    r.append(el("p",{style:"margin:0 0 6px"},"Perfil "+prof+". Rangos de la política de inversión sobre lo invertido, contra la cartera actual:"));
+    const aae=(cfg.aae&&!(cfg.aae.cash&&cfg.aae.cash[1]>0))?cfg.aae:(PROFILES[cfg.aaeFrom]||PROFILES[prof]||PROFILES.Moderado).aae;
+    const tt=el("table");const h2=el("tr");[["Clase"],["Mínimo","n"],["Objetivo","n"],["Máximo","n"],["Actual","n"],["Estado"]].forEach(([x,c])=>h2.append(el("th",c?{class:c}:{},x)));tt.append(h2);
+    Object.keys(CLASSES).filter(k2=>k2!=="cash").forEach(k2=>{const rg=aae[k2]||[0,0,0];const a=list.filter(h=>h.assetClass===k2).reduce((x,h)=>x+h.w,0)*100;if(!rg[2]&&!a)return;
+      const st=a<rg[0]-1e-9?"Por debajo":a>rg[2]+1e-9?"Por encima":"Dentro del rango";const tr=el("tr");
+      tr.append(el("td",{},CLASSES[k2].label),el("td",{class:"n"},rg[0]+" %"),el("td",{class:"n"},rg[1]+" %"),el("td",{class:"n"},rg[2]+" %"),el("td",{class:"n"},fmt(a,1)+" %"),el("td",{class:st==="Dentro del rango"?"pos":"neg"},st));tt.append(tr);});
+    r.append(tt);
+  }
+  if(o.note){r.append(el("h2",{},"Comentario"));r.append(el("div",{class:"rp-note"},o.note));}
+  r.append(el("div",{class:"rp-disc"},"Este informe es de carácter informativo y refleja la composición y valuación de la cartera a la fecha indicada, con precios de mercado de la última actualización disponible. No constituye una oferta ni una recomendación personalizada de compra o venta de valores. Rentabilidades pasadas no garantizan rentabilidades futuras. Las métricas de riesgo son estimaciones de modelo."));
+  return r;
+}
 /* ---------- resumen semanal (archivos resumenes/AAAA-MM-DD.json) ---------- */
 let semList=null, semSel=null;
 const sStr=x=>typeof x==="string"?x:(typeof x==="number"&&Number.isFinite(x)?String(x):"");
@@ -1487,6 +1625,7 @@ function renderPf(mode){
   bar.append(el("span",{class:"info"},STORE.pf.list.length+(STORE.pf.list.length===1?" cartera guardada":" carteras guardadas")+" en esta Mac"));
 }
 $("btnRefresh").onclick=()=>refreshAll(false);
+$("btnReport").onclick=()=>openReportSheet();
 $("btnExport").onclick=async()=>{ try{ if(await window.api.exportData(STORE)) toast("Copia guardada"); }catch(e){ toast("No se pudo exportar"); } };
 $("btnImport").onclick=async()=>{
   try{ const d=await window.api.importData(); if(!d)return;
