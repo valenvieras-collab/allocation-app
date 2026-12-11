@@ -134,6 +134,14 @@ details summary{list-style-position:inside}
 .bar-row.flag .lb{color:var(--warn);font-weight:600}
 .legend{display:flex;flex-wrap:wrap;gap:8px 16px;font-size:13px}
 .legend span{display:inline-flex;align-items:center;gap:6px}
+.pie-wrap{display:grid;grid-template-columns:260px minmax(0,1fr);gap:28px;align-items:center}
+.pie svg{width:260px;height:260px;display:block}
+.pie path{transition:opacity .15s}.pie svg:hover path{opacity:.55}.pie svg path:hover{opacity:1}
+.pie-legend{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:10px 32px;min-width:0}
+.pie-item{display:grid;grid-template-columns:auto minmax(0,1fr) auto auto;gap:10px;align-items:center;font-size:14px}
+.pie-item .dot{width:10px;height:10px}
+.pie-item .nm{min-width:0;overflow:hidden}.pie-item .nm .sub{display:block;font-size:12px;color:var(--faint);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media (max-width:700px){.pie-wrap{grid-template-columns:minmax(0,1fr);justify-items:center}}
 .donut-wrap{display:grid;grid-template-columns:200px minmax(0,1fr);gap:20px;align-items:center}
 @media (max-width:560px){.donut-wrap{grid-template-columns:minmax(0,1fr);justify-items:center}}
 .donut svg{width:200px;height:200px;max-width:100%}
@@ -501,6 +509,28 @@ function donut(parts){
   const rv=(parts.find(p=>p[0]==="rv")||[0,0])[1];t.textContent=pct(rv,0)+" RV";svg.append(t);
   const w=el("div",{class:"donut"});w.append(svg);return w;
 }
+/* Torta por posición: un color por activo; si hay más de 10, las chicas se agrupan en "Otras". */
+const PIE_COLORS=["#2F7DD3","#E07B39","#3BAA78","#C9497F","#8A63D2","#D4A72C","#2BA3B5","#D45A4A","#6E8B3D","#7C8799"];
+function pieData(list){
+  const s=[...list].filter(h=>h.value>0).sort((a,b)=>b.value-a.value);
+  let rows=s.map(h=>({label:lbl(h),name:h.vehicle==="Bono"?"":(h.name||""),value:h.value,w:h.w}));
+  if(rows.length>10){const keep=rows.slice(0,9),rest=rows.slice(9);keep.push({label:"Otras ("+rest.length+")",name:rest.map(r=>r.label).join(", "),value:rest.reduce((a,r)=>a+r.value,0),w:rest.reduce((a,r)=>a+r.w,0),other:true});rows=keep;}
+  rows.forEach((r,i)=>r.color=r.other?PIE_COLORS[9]:PIE_COLORS[i%9]);return rows;
+}
+function pieChart(rows){
+  const ns="http://www.w3.org/2000/svg",svg=document.createElementNS(ns,"svg");svg.setAttribute("viewBox","0 0 220 220");svg.setAttribute("role","img");
+  svg.setAttribute("aria-label","Composición de la cartera por posición: "+rows.map(r=>r.label+" "+pct(r.w,1)).join(", "));
+  const cx=110,cy=110,R=100;let a0=-Math.PI/2;const p=(ang,rad=R)=>[cx+rad*Math.cos(ang),cy+rad*Math.sin(ang)];
+  rows.forEach(r=>{const frac=Math.min(r.w,0.99999);if(frac<=0)return;const a1=a0+frac*2*Math.PI;
+    const [x0,y0]=p(a0),[x1,y1]=p(a1),large=(a1-a0)>Math.PI?1:0;
+    const path=document.createElementNS(ns,"path");
+    path.setAttribute("d",rows.length===1?`M${cx-R} ${cy} A${R} ${R} 0 1 1 ${cx+R} ${cy} A${R} ${R} 0 1 1 ${cx-R} ${cy} Z`:`M${cx} ${cy} L${x0} ${y0} A${R} ${R} 0 ${large} 1 ${x1} ${y1} Z`);
+    path.setAttribute("fill",r.color);path.setAttribute("stroke","var(--panel)");path.setAttribute("stroke-width","2");path.setAttribute("stroke-linejoin","round");
+    const tt=document.createElementNS(ns,"title");tt.textContent=r.label+": "+pct(r.w,1)+" · "+usd(r.value);path.append(tt);svg.append(path);
+    if(frac>=0.06){const mid=(a0+a1)/2,[tx,ty]=p(mid,R*0.64);const t=document.createElementNS(ns,"text");t.setAttribute("x",tx);t.setAttribute("y",ty+4);t.setAttribute("text-anchor","middle");t.setAttribute("font-size","12");t.setAttribute("font-weight","700");t.setAttribute("fill","#fff");t.setAttribute("pointer-events","none");t.textContent=pct(r.w,0);svg.append(t);}
+    a0=a1;});
+  const w=el("div",{class:"pie"});w.append(svg);return w;
+}
 function barList(entries,{color="var(--accent)",limit=null,max=null}={}){
   const wrap=el("div",{class:"bars"}); const top=max||Math.max(...entries.map(e=>e[1]),0.0001);
   entries.forEach(([k,w,col])=>{const r=el("div",{class:"bar-row"+(limit!==null&&w>limit?" flag":"")});
@@ -510,6 +540,16 @@ function barList(entries,{color="var(--accent)",limit=null,max=null}={}){
 function renderDiag(list,total,R){
   const v=$("v-diag"); v.innerHTML=""; if(!list.length){ if(loaded) emptyState(v); return; }
   const L=cfg.limits||DEFAULTS.limits;
+  // composición por posición (torta)
+  const p0=el("div",{class:"panel",style:"margin-bottom:16px"});p0.append(el("h2",{},"Composición de tu cartera"));
+  const rows=pieData(list);const pw=el("div",{class:"pie-wrap"});pw.append(pieChart(rows));
+  const lg=el("div",{class:"pie-legend"});
+  rows.forEach(r=>{const it=el("div",{class:"pie-item"});const d=el("span",{class:"dot"});d.style.background=r.color;
+    const nm=el("span",{class:"nm"});nm.append(el("b",{},r.label));if(r.name&&r.name!==r.label)nm.append(el("span",{class:"sub"},r.name));
+    it.append(d,nm,el("span",{class:"num muted"},usd(r.value)),el("span",{class:"num",style:"font-weight:600"},pct(r.w,1)));lg.append(it);});
+  pw.append(lg);p0.append(pw);
+  const ct=cashTotal();p0.append(el("p",{class:"note"},"Peso de cada posición sobre lo invertido ("+usd(total)+")."+(ct>0?" El efectivo ("+usd(ct)+") no se incluye.":"")+" Pasá el mouse por una porción para ver el detalle."));
+  v.append(p0);
   const g=el("div",{class:"grid2"});
   // classes
   const p1=el("div",{class:"panel"});p1.append(el("h2",{},"Por clase de activo"));
