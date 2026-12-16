@@ -108,6 +108,7 @@ h1.brand img{height:32px;width:auto}
 svg .ax{fill:var(--faint);font-size:11px;font-family:var(--f-mono)}
 svg .lab{font-size:11.5px;font-family:var(--f-sans);font-weight:500}
 .metric .v.pos{color:var(--good)} .metric .v.neg{color:var(--bad)}
+.kpi .v.pos{color:var(--good)} .kpi .v.neg{color:var(--bad)} td.neg{color:var(--bad)}
 details summary{list-style-position:inside}
 .pos-table{font-size:13px}
 .pos-table th,.pos-table td{padding:7px 6px}
@@ -263,6 +264,7 @@ details summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px
 
   <div class="tabs" role="tablist">
     <button class="tab" role="tab" aria-selected="true" data-tab="cartera" id="t-cartera">Cartera</button>
+    <button class="tab" role="tab" aria-selected="false" data-tab="rent" id="t-rent">Rentabilidad</button>
     <button class="tab" role="tab" aria-selected="false" data-tab="diag" id="t-diag">Diagnóstico</button>
     <button class="tab" role="tab" aria-selected="false" data-tab="riesgo" id="t-riesgo">Riesgo y correlación</button>
     <button class="tab" role="tab" aria-selected="false" data-tab="rebal" id="t-rebal">Objetivo y rebalanceo</button>
@@ -278,6 +280,7 @@ details summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px
   <section id="v-mkz" role="tabpanel" hidden></section>
   <section id="v-idx" role="tabpanel" hidden></section>
   <section id="v-perf" role="tabpanel" hidden></section>
+  <section id="v-rent" role="tabpanel" hidden></section>
   <section id="v-perfil" role="tabpanel" hidden></section>
   <section id="v-rfx" role="tabpanel" hidden></section>
   <section id="v-sem" role="tabpanel" hidden></section>
@@ -430,7 +433,7 @@ function render(){
   renderRiesgo(list,total,R);
   renderRebal(list,total);
   const safe=(f,id)=>{try{f(list,total);}catch(e){const v=$(id);v.innerHTML="";v.append(el("div",{class:"status bad"},"No se pudo calcular esta sección: "+(e&&e.message||e)));console.error(e);}};
-  safe(renderMkz,"v-mkz");safe(renderIdx,"v-idx");safe(renderPerf,"v-perf");safe(renderPerfil,"v-perfil");safe(renderRF,"v-rfx");
+  safe(renderRent,"v-rent");safe(renderMkz,"v-mkz");safe(renderIdx,"v-idx");safe(renderPerf,"v-perf");safe(renderPerfil,"v-perfil");safe(renderRF,"v-rfx");
 }
 function renderKpis(list,total,R){
   const k=$("kpis"); k.innerHTML="";
@@ -1030,11 +1033,11 @@ async function saveHolding(o,quiet){
   try{await p;if(quiet)toast("Objetivo guardado");return true;}catch(e){toast(dbMsg(e));if(e&&e.code==="invalid_argument"){canWrite=false;render();}return false;}
 }
 let cfgWrite=Promise.resolve();
-function saveCfg(patch){
+function saveCfg(patch,silent){
   cfg={...cfg,...patch}; render();
   if(!db||!canWrite)return;
   const body=JSON.parse(JSON.stringify(cfg));
-  cfgWrite=cfgWrite.then(()=>db.doc("config/main").set(body)).then(()=>toast("Supuestos guardados")).catch(e=>toast(dbMsg(e)));
+  cfgWrite=cfgWrite.then(()=>db.doc("config/main").set(body)).then(()=>{if(!silent)toast("Supuestos guardados");}).catch(e=>toast(dbMsg(e)));
 }
 function dbMsg(e){const c=e&&e.code;return c==="quota_exceeded"?"La base de datos está llena: borrá posiciones que no uses.":c==="invalid_argument"?"No tenés permiso para modificar esta cartera.":c==="revoked"?"Se perdió el acceso a la cartera.":"No se pudo guardar; probá de nuevo.";}
 
@@ -1405,10 +1408,124 @@ function renderRF(list,total){
 }
 
 /* ---------- tabs ---------- */
-document.querySelectorAll(".tab").forEach(t=>t.addEventListener("click",()=>{tab=t.dataset.tab;document.querySelectorAll(".tab").forEach(x=>x.setAttribute("aria-selected",String(x===t)));["cartera","diag","riesgo","rebal","mkz","idx","perf","perfil","rfx","sem"].forEach(k=>$("v-"+k).hidden=k!==tab);if(tab==="sem")loadSem();try{localStorage.setItem("alloc-tab",tab);}catch(e){}}));
+document.querySelectorAll(".tab").forEach(t=>t.addEventListener("click",()=>{tab=t.dataset.tab;document.querySelectorAll(".tab").forEach(x=>x.setAttribute("aria-selected",String(x===t)));["cartera","rent","diag","riesgo","rebal","mkz","idx","perf","perfil","rfx","sem"].forEach(k=>$("v-"+k).hidden=k!==tab);if(tab==="sem")loadSem();try{localStorage.setItem("alloc-tab",tab);}catch(e){}}));
 try{const saved=localStorage.getItem("alloc-tab");if(saved&&$("t-"+saved))$("t-"+saved).click();}catch(e){}
 $("btnAdd").onclick=()=>openSheet(null);
 
+/* ---------- rentabilidad de toda la cuenta (depósitos, retiros, TIR) ----------
+   cfg.ledger = {flows:[{id,date:'AAAA-MM-DD',type:'dep'|'ret',amount (US$),note}], snaps:[{d:'AAAA-MM-DD',v,n}]}
+   Ganancia total = valor de la cuenta (posiciones + efectivo) − depositado neto. Incluye ventas ya realizadas,
+   dividendos y la variación de lo que tenés hoy. TIR = tasa que iguala depósitos/retiros con el valor actual. */
+const todayIso=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");};
+function ledger(){const L=cfg.ledger||{};return {flows:Array.isArray(L.flows)?L.flows:[],snaps:Array.isArray(L.snaps)?L.snaps:[]};}
+function saveLedger(L){saveCfg({ledger:{flows:L.flows,snaps:L.snaps.slice(-1500)}},true);}
+function xirr(flows){ // flows: [{t:Date, a: + entra al inversor / − sale}]
+  if(flows.length<2||!flows.some(f=>f.a>0)||!flows.some(f=>f.a<0))return NaN;
+  const t0=flows[0].t;const npv=r=>flows.reduce((s,f)=>s+f.a/Math.pow(1+r,(f.t-t0)/31557600000),0);
+  let lo=-0.9999,hi=10,flo=npv(lo),fhi=npv(hi);if(!(flo*fhi<0))return NaN;
+  for(let i=0;i<200;i++){const m=(lo+hi)/2,fm=npv(m);if(Math.abs(fm)<1e-7)return m;if(flo*fm<0){hi=m;fhi=fm;}else{lo=m;flo=fm;}}return (lo+hi)/2;
+}
+function acctStats(list,total){
+  const L=ledger();const fl=[...L.flows].filter(f=>Number(f.amount)>0&&f.date).sort((a,b)=>a.date.localeCompare(b.date));
+  const dep=fl.filter(f=>f.type!=="ret").reduce((s,f)=>s+Number(f.amount),0),ret=fl.filter(f=>f.type==="ret").reduce((s,f)=>s+Number(f.amount),0);
+  const net=dep-ret,value=total+cashTotal(),gain=value-net;
+  const cf=fl.map(f=>({t:new Date(f.date+"T12:00:00"),a:f.type==="ret"?Number(f.amount):-Number(f.amount)}));
+  const now=new Date();cf.push({t:now,a:value});
+  const days=fl.length?Math.round((now-new Date(fl[0].date+"T12:00:00"))/864e5):0;
+  // Modified Dietz: rendimiento del período ponderando cada depósito por el tiempo que estuvo invertido
+  let wsum=0;if(fl.length){const T=now-new Date(fl[0].date+"T12:00:00");fl.forEach(f=>{const w=T>0?(now-new Date(f.date+"T12:00:00"))/T:1;wsum+=(f.type==="ret"?-1:1)*Number(f.amount)*w;});}
+  const cc=costTotals(list);
+  return {fl,dep,ret,net,value,gain,pctNet:net>0?gain/net:NaN,dietz:wsum>0?gain/wsum:NaN,irr:fl.length?xirr(cf):NaN,days,since:fl[0]?fl[0].date:null,unreal:cc.n?cc.usd:NaN,costN:cc.n,costOf:cc.of};
+}
+let snapDone=null;
+function takeSnap(list,total){ // un punto por día con el valor de la cuenta y lo depositado
+  const L=ledger();if(!L.flows.length||!loaded||!canWrite)return;const d=todayIso();const st=acctStats(list,total);
+  if(!Number.isFinite(st.value)||st.value<=0)return;const key=d+"|"+Math.round(st.value)+"|"+Math.round(st.net);if(snapDone===key)return;snapDone=key;
+  const sn=L.snaps.filter(x=>x.d!==d);sn.push({d,v:Math.round(st.value*100)/100,n:Math.round(st.net*100)/100});sn.sort((a,b)=>a.d.localeCompare(b.d));
+  const last=L.snaps.find(x=>x.d===d);if(last&&Math.abs(last.v-st.value)<0.5&&Math.abs(last.n-st.net)<0.5)return;
+  setTimeout(()=>saveLedger({flows:L.flows,snaps:sn}),0);
+}
+async function addCashDelta(cur,delta){
+  const h=holdings.find(x=>x.assetClass==="cash"&&(x.amountCurrency||x.currency||x.ticker)===cur);
+  if(h){const o=stripCalc(h);o.amount=Math.max(0,(Number(o.amount)||0)+delta);await saveHolding(o);return;}
+  if(delta>0)await saveHolding({id:cur,ticker:cur,name:"Efectivo en "+cur,vehicle:"Efectivo",assetClass:"cash",sector:"Efectivo",region:cur==="UYU"?"Uruguay":"EE.UU.",currency:cur,amountCurrency:cur,mode:"amount",amount:delta,vol:0,beta:0,target:null,classifyPending:false,riskSource:"efectivo",manualFields:[]});
+}
+function openFlowSheet(f,type){
+  const root=$("sheetRoot");root.innerHTML="";const isNew=!f;type=f?f.type:type;
+  const shade=el("div",{class:"shade"});const sh=el("div",{class:"sheet",role:"dialog","aria-modal":"true","aria-labelledby":"fl-title"});
+  const esc=e=>{if(e.key==="Escape")close();};const close=()=>{root.innerHTML="";document.removeEventListener("keydown",esc);};document.addEventListener("keydown",esc);shade.onclick=close;
+  const hd=el("header");hd.append(el("h2",{id:"fl-title",style:"margin:0"},(isNew?"Registrar ":"Editar ")+(type==="ret"?"retiro":"depósito")));const x=el("button",{class:"btn small"},"Cerrar");x.onclick=close;hd.append(x);
+  const body=el("div",{class:"body"});
+  const fld=(id,label,input,hint)=>{const w=el("div",{class:"field"});w.append(el("label",{for:id},label),input);if(hint)w.append(el("span",{class:"hint"},hint));return w;};
+  const fAmt=el("input",{id:"fl-amt",class:"inp n",inputmode:"decimal",placeholder:"Ej.: 520",value:f?String(f.amount).replace(".",","):"",autocomplete:"off"});
+  const fDate=el("input",{id:"fl-date",class:"inp",type:"date",value:f?f.date:todayIso(),max:todayIso()});
+  const fNote=el("input",{id:"fl-note",class:"inp",value:f&&f.note||"",placeholder:"Opcional: transferencia de abril, aguinaldo…",autocomplete:"off"});
+  const g=el("div",{class:"grid-f"});g.append(fld("fl-amt","Monto (US$)",fAmt),fld("fl-date","Fecha",fDate));body.append(g,fld("fl-note","Nota",fNote));
+  let cCash=null;
+  if(isNew){const w=el("label",{class:"small",style:"display:flex;gap:8px;align-items:center"});cCash=el("input",{type:"checkbox",id:"fl-cash"});cCash.checked=true;
+    w.append(cCash,document.createTextNode(type==="ret"?"Restar este monto del efectivo en USD de la cartera":"Sumar este monto al efectivo en USD de la cartera"));body.append(w);
+    body.append(el("p",{class:"note",style:"margin:0"},type==="ret"?"Un retiro es plata que sacás de la cuenta del bróker. No cuenta como pérdida: la rentabilidad se mide sobre lo depositado neto.":"Un depósito es plata nueva que entra a la cuenta del bróker. No cuenta como ganancia: la rentabilidad se mide sobre lo que vas depositando. Si ya compraste algo con esta plata, destildá la casilla y cargá la compra en Cartera."));}
+  const err=el("p",{class:"err",role:"alert"});body.append(err);
+  const ft=el("footer");const left=el("div",{class:"actions"});const ok=el("button",{class:"btn primary"},isNew?"Guardar":"Guardar cambios");
+  if(!isNew){const del=el("button",{class:"btn danger"},"Borrar");del.onclick=()=>{left.innerHTML="";left.append(el("span",{class:"small",style:"align-self:center"},"¿Borrar este movimiento?"));const y=el("button",{class:"btn danger small"},"Sí, borrar");y.onclick=()=>{const L=ledger();saveLedger({flows:L.flows.filter(z=>z.id!==f.id),snaps:L.snaps});toast("Movimiento borrado");close();};const n=el("button",{class:"btn small"},"No");n.onclick=()=>{left.innerHTML="";left.append(del);};left.append(y,n);};left.append(del);}
+  ok.onclick=async()=>{const a=numIn(fAmt.value);if(!(a>0)){err.textContent="Poné un monto mayor a cero.";fAmt.focus();return;}if(!fDate.value){err.textContent="Elegí la fecha.";return;}
+    ok.disabled=true;const L=ledger();const item={id:f?f.id:"f"+Date.now().toString(36),date:fDate.value,type,amount:Math.round(a*100)/100,note:fNote.value.trim()};
+    const flows=f?L.flows.map(z=>z.id===f.id?item:z):[...L.flows,item];saveLedger({flows,snaps:L.snaps});
+    if(cCash&&cCash.checked)await addCashDelta("USD",type==="ret"?-item.amount:item.amount);
+    toast((type==="ret"?"Retiro":"Depósito")+" de "+usd(item.amount)+" guardado");close();};
+  ft.append(left,ok);sh.append(hd,body,ft);root.append(shade,sh);fAmt.focus();
+}
+function rentChart(snaps){
+  const ns="http://www.w3.org/2000/svg",W=760,H=260,L0=70,R0=740,T0=20,B0=220;const svg=document.createElementNS(ns,"svg");svg.setAttribute("viewBox",`0 0 ${W} ${H}`);svg.setAttribute("role","img");svg.setAttribute("aria-label","Valor de la cuenta contra lo depositado");svg.style.width="100%";svg.style.height="auto";
+  const mk=(t,a)=>{const e=document.createElementNS(ns,t);for(const k in a)e.setAttribute(k,a[k]);return e;};
+  const ts=snaps.map(s=>new Date(s.d+"T12:00:00").getTime());const t0=Math.min(...ts),t1=Math.max(...ts);
+  const vals=snaps.flatMap(s=>[s.v,s.n]);let lo=Math.min(...vals),hi=Math.max(...vals);const pad=(hi-lo)*0.15||hi*0.05||1;lo-=pad;hi+=pad;
+  const X=t=>L0+(t1>t0?(t-t0)/(t1-t0):0.5)*(R0-L0),Y=v=>B0-(v-lo)/(hi-lo)*(B0-T0);
+  for(let i=0;i<=3;i++){const v=lo+(hi-lo)*i/3;svg.append(mk("line",{x1:L0,x2:R0,y1:Y(v),y2:Y(v),stroke:"var(--line)"}));const tx=mk("text",{x:L0-8,y:Y(v)+4,"text-anchor":"end","font-size":"12",fill:"var(--muted)"});tx.textContent=fmt(v,0);svg.append(tx);}
+  const path=k=>snaps.map((s,i)=>(i?"L":"M")+X(ts[i]).toFixed(1)+" "+Y(k==="v"?s.v:s.n).toFixed(1)).join(" ");
+  const step="M"+snaps.map((s,i)=>(i?"L"+X(ts[i]).toFixed(1)+" "+Y(snaps[i-1].n).toFixed(1)+" L":"")+X(ts[i]).toFixed(1)+" "+Y(s.n).toFixed(1)).join(" ");
+  svg.append(mk("path",{d:step,fill:"none",stroke:"var(--muted)","stroke-width":"2","stroke-dasharray":"5 4"}));
+  svg.append(mk("path",{d:path("v"),fill:"none",stroke:"var(--accent)","stroke-width":"2.6","stroke-linejoin":"round"}));
+  snaps.forEach((s,i)=>{const c=mk("circle",{cx:X(ts[i]),cy:Y(s.v),r:snaps.length>40?0:3,fill:"var(--accent)"});const tt=mk("title",{});tt.textContent=isoToEs(s.d)+": valor "+usd(s.v)+" · depositado "+usd(s.n);c.append(tt);svg.append(c);});
+  [[t0,"start"],[t1,"end"]].forEach(([t,an])=>{const tx=mk("text",{x:X(t),y:B0+22,"text-anchor":an,"font-size":"12",fill:"var(--muted)"});tx.textContent=new Date(t).toLocaleDateString("es-UY");svg.append(tx);});
+  return svg;
+}
+function renderRent(list,total){
+  const v=$("v-rent");v.innerHTML="";const st=acctStats(list,total);const L=ledger();
+  const p=el("div",{class:"panel"});const head=el("div",{style:"display:flex;justify-content:space-between;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:8px"});
+  head.append(el("h2",{style:"margin:0"},"Rentabilidad de toda la cuenta"));
+  if(canWrite){const a=el("div",{class:"actions"});const b1=el("button",{class:"btn primary small"},"Registrar depósito");b1.onclick=()=>openFlowSheet(null,"dep");const b2=el("button",{class:"btn small"},"Registrar retiro");b2.onclick=()=>openFlowSheet(null,"ret");a.append(b1,b2);head.append(a);}
+  p.append(head);
+  if(!st.fl.length){p.append(el("p",{},"Cargá la plata que fuiste depositando en la cuenta del bróker (cada depósito con su fecha y su monto) y la app calcula cuánto ganaste en toda la vida de la cuenta, aunque hayas vendido unas acciones y comprado otras."),
+    el("p",{class:"note"},"La cuenta se mide así: ganancia = lo que vale hoy (posiciones + efectivo) − lo que depositaste neto de retiros. Por eso, para que dé bien, el efectivo de la cartera tiene que ser el mismo que te muestra el bróker."));v.append(p);return;}
+  const g=el("div",{class:"kpis",style:"grid-template-columns:repeat(4,minmax(0,1fr));margin:6px 0 10px"});
+  const kp=(l,val,sub,c)=>{const d=el("div",{class:"kpi"});d.append(el("div",{class:"l"},l),el("div",{class:"v"+(c?" "+c:"")},val),el("div",{class:"s"},sub));g.append(d);};
+  const sg=x=>(x>=0?"+":"−");const cls=st.gain>=0?"pos":"neg";
+  kp("Ganancia total",sg(st.gain)+usd(Math.abs(st.gain)),Number.isFinite(st.pctNet)?pctS(st.pctNet,1)+" sobre lo depositado":"",cls);
+  kp("Valor de la cuenta",usd(st.value),"posiciones "+usd(total)+" + efectivo "+usd(cashTotal()));
+  kp("Depositado neto",usd(st.net),usd(st.dep)+" depositado"+(st.ret?" − "+usd(st.ret)+" retirado":""));
+  kp("Rentabilidad anual (TIR)",Number.isFinite(st.irr)&&st.days>=30?pctS(st.irr,1):"—",st.days<30?"se calcula desde los 30 días":st.days<365?"anualizada · "+fmt(st.days,0)+" días, tomala con cautela":"desde "+isoToEs(st.since));
+  p.append(g);
+  const brk=el("div",{class:"status"});
+  if(Number.isFinite(st.unreal)){const other=st.gain-st.unreal;brk.append(document.createTextNode("De esa ganancia, "),el("b",{},sg(st.unreal)+usd(Math.abs(st.unreal))),document.createTextNode(" es de las posiciones que tenés hoy contra su precio de compra"+(st.costN<st.costOf?" ("+st.costN+" de "+st.costOf+" con precio de compra)":"")+", y "),el("b",{},sg(other)+usd(Math.abs(other))),document.createTextNode(" ya quedó en la cuenta: ventas realizadas, dividendos, intereses y comisiones."));}
+  else brk.append(document.createTextNode("Cargá el precio de compra de tus posiciones para separar lo ganado en ventas de lo que todavía está en juego."));
+  p.append(brk);
+  if(Number.isFinite(st.dietz))p.append(el("p",{class:"note"},"Rentabilidad del período ponderada por el tiempo de cada depósito: "+pctS(st.dietz,1)+" desde el "+isoToEs(st.since)+". Es más justa que el % sobre lo depositado cuando metiste plata en fechas distintas."));
+  v.append(p);
+  // evolución
+  const pc=el("div",{class:"panel",style:"margin-top:16px"});pc.append(el("h2",{},"Evolución"));
+  const sn=L.snaps;if(sn.length>=2){pc.append(rentChart(sn));const lg=el("p",{class:"note"});lg.append(el("span",{style:"color:var(--accent);font-weight:700"},"━ "),document.createTextNode("Valor de la cuenta   "),el("span",{style:"color:var(--muted);font-weight:700"},"╍ "),document.createTextNode("Depositado neto. La distancia entre las dos líneas es tu ganancia."));pc.append(lg);}
+  else pc.append(el("p",{class:"muted"},"La app guarda un punto por día cada vez que la abrís o actualizás precios. A partir del segundo día vas a ver acá el valor de la cuenta contra lo depositado."));
+  v.append(pc);
+  // movimientos
+  const pm=el("div",{class:"panel",style:"margin-top:16px"});pm.append(el("h2",{},"Depósitos y retiros"));
+  const t=el("table",{class:"pos-table"});const hr=el("tr");[["Fecha"],["Movimiento"],["Monto US$","n"],["Nota"],[""]].forEach(([x,c])=>hr.append(el("th",c?{class:c}:{},x)));t.append(hr);
+  [...st.fl].reverse().forEach(f=>{const tr=el("tr");tr.append(el("td",{},isoToEs(f.date)),el("td",{},f.type==="ret"?"Retiro":"Depósito"),el("td",{class:"n "+(f.type==="ret"?"neg":"")},(f.type==="ret"?"−":"+")+fmt(Number(f.amount),2)),el("td",{class:"muted"},f.note||""));const ac=el("td");if(canWrite){const e=el("button",{class:"btn small"},"Editar");e.onclick=()=>openFlowSheet(f);ac.append(e);}tr.append(ac);t.append(tr);});
+  const sc=el("div",{class:"scroll"});sc.append(t);pm.append(sc);
+  pm.append(el("p",{class:"note"},"La ganancia total incluye todo lo que pasó en la cuenta desde el primer depósito: lo que ganaste o perdiste en acciones que ya vendiste, dividendos y la variación de lo que tenés hoy. Para que dé bien, el efectivo de la cartera tiene que coincidir con el del bróker."));
+  v.append(pm);
+  takeSnap(list,total);
+}
 /* ---------- informe para clientes (PDF vía diálogo de impresión) ---------- */
 function openReportSheet(){
   const {list}=rows();
