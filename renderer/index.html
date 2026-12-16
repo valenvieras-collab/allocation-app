@@ -269,9 +269,6 @@ details summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px
     <button class="tab" role="tab" aria-selected="false" data-tab="mkz" id="t-mkz">Markowitz y CAL</button>
     <button class="tab" role="tab" aria-selected="false" data-tab="idx" id="t-idx">Modelo de un índice</button>
     <button class="tab" role="tab" aria-selected="false" data-tab="perf" id="t-perf">Performance</button>
-    <button class="tab" role="tab" aria-selected="false" data-tab="perfil" id="t-perfil">Perfil y AA estratégico</button>
-    <button class="tab" role="tab" aria-selected="false" data-tab="rfx" id="t-rfx">Renta fija</button>
-    <button class="tab" role="tab" aria-selected="false" data-tab="sem" id="t-sem">Resumen semanal</button>
   </div>
 
   <section id="v-cartera" role="tabpanel"></section>
@@ -1430,8 +1427,8 @@ function openReportSheet(){
   const chk=(id,label,on)=>{const w=el("label",{class:"small",style:"display:flex;gap:8px;align-items:center"});const c=el("input",{type:"checkbox",id});c.checked=on;w.append(c,document.createTextNode(label));return [w,c];};
   const [wRes,cRes]=chk("rp-res","Incluir resultado contra el precio de compra",prefs.showRes!==false);
   const [wRisk,cRisk]=chk("rp-risk","Incluir riesgo estimado (volatilidad, beta, pérdida en un mal año)",prefs.showRisk!==false);
-  const [wPf,cPf]=chk("rp-pf","Incluir perfil de riesgo y asset allocation estratégico",prefs.showPf!==false);
-  body.append(f("rp-cli","Preparado para",iCli),f("rp-adv","Preparado por",iAdv,"Se recuerda para los próximos informes"),f("rp-note","Comentario",iNote),wRes,wRisk,wPf,
+  const cPf={checked:false};
+  body.append(f("rp-cli","Preparado para",iCli),f("rp-adv","Preparado por",iAdv,"Se recuerda para los próximos informes"),f("rp-note","Comentario",iNote),wRes,wRisk,
     el("p",{class:"note",style:"margin:0"},"Al tocar «Generar PDF» se abre el diálogo de impresión de la Mac: abajo a la izquierda elegí «PDF → Guardar como PDF». El informe sale en hoja A4, en colores claros, con los precios de la última actualización."));
   const ft=el("footer");const go=el("button",{class:"btn primary"},"Generar PDF");ft.append(el("span"),go);
   go.onclick=()=>{prefs.advisor=iAdv.value.trim();prefs.clients[pid]=iCli.value.trim();prefs.notes=prefs.notes||{};prefs.notes[pid]=iNote.value;prefs.showRes=cRes.checked;prefs.showRisk=cRisk.checked;prefs.showPf=cPf.checked;persist();
