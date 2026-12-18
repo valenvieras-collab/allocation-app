@@ -808,14 +808,19 @@ function openSheet(h,mode){
   const buyf=fld("f-buy","Fecha de compra (opcional)",fBuy,"Se muestra en Cartera y en Performance");
   const fBName=inp("f-bname",d.vehicle==="Bono"?bondLabel(d):"",{ph:"Ej.: Uruguay 4,375 % ene-2031"});
   const bnf=fld("f-bname","Nombre del bono",fBName,"Se completa solo; podés cambiarlo");
-  second.append(cf,bf,buyf,bnf);
+  const usdCash=holdings.find(x=>x.assetClass==="cash"&&(x.amountCurrency||x.currency||x.ticker)==="USD");
+  const cashBox=el("input",{type:"checkbox",id:"f-cashbuy"});cashBox.checked=!!(usdCash&&Number(usdCash.amount)>0);
+  const cashf=el("label",{class:"small",style:"display:flex;gap:8px;align-items:center;grid-column:1/-1"});
+  cashf.append(cashBox,document.createTextNode("Descontar la compra del efectivo en USD"+(usdCash?" (hay "+usd(Number(usdCash.amount)||0)+")":"")+". Destildala si compraste con plata nueva que no estaba cargada."));
+  cashf.hidden=!isNew||!usdCash;
+  second.append(cf,bf,buyf,bnf,cashf);
   body.append(main,second);
   function kind(){const t=fT.value.trim().toUpperCase();const b=parseBond(t);return isCashT(t)||d.assetClass==="cash"?"cash":(b||d.vehicle==="Bono")?"bond":"stock";}
   function sync(){
     const k=kind(); const b=parseBond(fT.value);
     qf._label.textContent=k==="cash"?"Monto":k==="bond"?"Valor nominal":"Cantidad de acciones / unidades";
     qf.querySelector(".hint").textContent=k==="cash"?"En la moneda elegida":k==="bond"?"Ej.: 10000 = US$ 10.000 nominales":"Las que compraste; el valor se calcula con el último precio";
-    cf.hidden=k==="cash"; buyf.hidden=k==="cash"; bnf.hidden=k!=="bond";
+    cf.hidden=k==="cash"; buyf.hidden=k==="cash"; cashf.hidden=!isNew||!usdCash||k==="cash"; bnf.hidden=k!=="bond";
     if(k==="bond"&&!touched.has("f-bname")&&isNew&&b&&b.kind==="ibkr")fBName.value=bondName(BOND_ISSUERS[b.issuer]||b.issuer,b.coupon,b.maturity);
     cf._label.textContent=k==="bond"?"Precio promedio de compra (% del nominal)":"Precio promedio de compra por acción";
     bf.hidden=k!=="bond";
@@ -882,8 +887,14 @@ function openSheet(h,mode){
     save.disabled=true;
     const ok=await saveHolding(o);save.disabled=false;
     if(!ok){err.textContent="No se pudo guardar. Intentá de nuevo.";return;}
+    let cashMsg="";
+    if(isNew&&k!=="cash"&&usdCash&&cashBox.checked){
+      const per=Number(o.pricePer)||1,qn=Number(o.qty),px=Number(o.cost)>0?Number(o.cost):(Number(o.price)>0?Number(o.price):null);
+      if(o.mode==="qty"&&qn>0&&px){const usdAmt=qn*px/per/fxOf(o.currency||"USD");await addCashDelta("USD",-usdAmt);cashMsg=" · se descontaron "+usd(usdAmt)+" del efectivo";}
+      else cashMsg=" · no se descontó del efectivo: falta el precio de compra";
+    }
     close();
-    if(isNew&&o.classifyPending){toast("Agregado. Buscando "+tk+" en Yahoo Finance…");classify(o,manual);}else{toast(isNew?lbl(o)+" agregado":lbl(o)+" guardado");refreshAll(true);}
+    if(isNew&&o.classifyPending){toast("Agregado"+cashMsg+". Buscando "+tk+" en Yahoo Finance…");classify(o,manual);}else{toast(isNew?lbl(o)+" agregado"+cashMsg:lbl(o)+" guardado");refreshAll(true);}
   };
   function close(){sheetCtl?.abort();root.innerHTML="";document.removeEventListener("keydown",esc);}
   function esc(e){if(e.key==="Escape")close();}
