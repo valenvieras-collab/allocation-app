@@ -705,14 +705,17 @@ function computeTrades(list,total){
   else{ const need=list.map((h,i)=>Number.isFinite(h.target)?Math.max(0,desired[i]-h.value):0); const sn=need.reduce((s,x)=>s+x,0);
     trades= sn>0? need.map(x=>x*Math.min(1,C/sn)) : list.map(()=>0);
     const used=trades.reduce((s,x)=>s+x,0), rest=C-used;
-    if(rest>0.5){ const tsum=list.reduce((s,h)=>s+(Number.isFinite(h.target)?h.target:0),0); if(tsum>0) trades=trades.map((x,i)=>x+(Number.isFinite(list[i].target)?rest*list[i].target/tsum:0)); }
+    // Lo que sobra va solo a los activos que no quedaron por encima de su objetivo (nunca a uno sobreponderado).
+    if(rest>0.5){ const ok=list.map((h,i)=>Number.isFinite(h.target)&&h.value<=desired[i]+0.5); const tsum=list.reduce((s,h,i)=>s+(ok[i]?h.target:0),0);
+      if(tsum>0) trades=trades.map((x,i)=>x+(ok[i]?rest*list[i].target/tsum:0)); }
   }
   const band=Number(cfg.band)||0.05;
-  return {trades,sumT,newT,band,C};
+  const unassigned=Math.max(0,C-trades.reduce((s,x)=>s+Math.max(0,x),0));
+  return {trades,sumT,newT,band,C,unassigned:rebalMode==="contrib"?unassigned:0};
 }
 function renderRebal(list,total){
   const v=$("v-rebal"); v.innerHTML=""; if(!list.length){ if(loaded) emptyState(v); return; }
-  const {trades,sumT,newT,band,C}=computeTrades(list,total);
+  const {trades,sumT,newT,band,C,unassigned}=computeTrades(list,total);
   const hasTargets=list.some(h=>Number.isFinite(h.target));
   const p=el("div",{class:"panel"});
   const ctr=el("div",{class:"row-fields",style:"margin-bottom:14px"});
@@ -749,6 +752,8 @@ function renderRebal(list,total){
   const sum=el("p",{class:"small muted",style:"margin-top:12px"});
   sum.textContent="Compras "+usd(buys)+" · Ventas "+usd(sells)+(C>0?" · Aporte "+usd(C):"")+(rebalMode==="contrib"?". En este modo no se vende nada: el aporte va a lo que está por debajo del objetivo.":".");
   p.append(sum);
+  if(rebalMode==="contrib"&&unassigned>0.5)p.append(el("div",{class:"status warn"},"Quedan "+usd(unassigned)+" del aporte sin asignar: todos los activos con objetivo ya están en su objetivo o por encima. Para bajar el peso de los que están por encima sin vender, subí el objetivo de otros activos (los objetivos tienen que sumar 100 %) o usá Rebalanceo completo."));
+  if(rebalMode==="contrib"){const over=list.filter(h=>Number.isFinite(h.target)&&h.w-h.target>band);if(over.length){const h=over[0];const need=h.value/h.target-total;p.append(el("p",{class:"note"},"Solo con aportes, para llevar "+lblShort(h)+" a "+pct(h.target,0)+" sin vender haría falta aportar unos "+usd(Math.max(0,need))+" en total."));}}
   p.append(el("p",{class:"note"},"Las unidades usan el último precio cargado. El cálculo no incluye comisiones ni impuestos. "+(rebalMode==="full"?"Muestra la operación para llevar cada activo a su objetivo; la banda marca cuáles están lo bastante lejos como para justificar operar.":"")));
   // class roll-up
   const roll=el("div",{class:"panel",style:"margin-top:16px"});roll.append(el("h2",{},"Objetivo por clase de activo"));
