@@ -696,26 +696,35 @@ const fmt1=x=>String(Math.round(x*10)/10), fmt2=x=>String(Math.round(x*100)/100)
 
 /* ---------- rebalance ---------- */
 function computeTrades(list,total){
-  const C=Math.max(0,Number(contribution)||0), newT=total+C;
-  const tw=list.map(h=>Number.isFinite(h.target)?h.target:h.w);
-  const sumT=tw.reduce((s,x)=>s+x,0);
-  const desired=list.map((h,i)=>tw[i]*newT);
+  /* Con "el resto en efectivo", la base incluye el efectivo y lo que falta para 100 % es el objetivo de efectivo. */
+  const useCash=!!cfg.rebalCash, cash=useCash?cashTotal():0;
+  const C=Math.max(0,Number(contribution)||0), base=total+cash, newT=base+C;
+  const w=list.map(h=>base>0?h.value/base:0);
+  const tw=list.map((h,i)=>Number.isFinite(h.target)?h.target:w[i]);
+  const sumT=tw.reduce((s,x)=>s+x,0), cashT=useCash?Math.max(0,1-sumT):0;
+  const desired=list.map((h,i)=>tw[i]*newT), cashDes=cashT*newT;
   let trades;
   if(rebalMode==="full"){ trades=list.map((h,i)=>Number.isFinite(h.target)?desired[i]-h.value:0); }
-  else{ const need=list.map((h,i)=>Number.isFinite(h.target)?Math.max(0,desired[i]-h.value):0); const sn=need.reduce((s,x)=>s+x,0);
-    trades= sn>0? need.map(x=>x*Math.min(1,C/sn)) : list.map(()=>0);
-    const used=trades.reduce((s,x)=>s+x,0), rest=C-used;
-    // Lo que sobra va solo a los activos que no quedaron por encima de su objetivo (nunca a uno sobreponderado).
-    if(rest>0.5){ const ok=list.map((h,i)=>Number.isFinite(h.target)&&h.value<=desired[i]+0.5); const tsum=list.reduce((s,h,i)=>s+(ok[i]?h.target:0),0);
+  else{
+    const need=list.map((h,i)=>Number.isFinite(h.target)?Math.max(0,desired[i]-h.value):0);
+    const cashNeed=useCash?Math.max(0,cashDes-cash):0;
+    const sn=need.reduce((s,x)=>s+x,0)+cashNeed, f=sn>0?Math.min(1,C/sn):0;
+    trades=need.map(x=>x*f);
+    const rest=C-trades.reduce((s,x)=>s+x,0)-cashNeed*f;
+    // Lo que sobra va solo a lo que no quedó por encima de su objetivo (nunca a un activo sobreponderado).
+    if(rest>0.5){ const ok=list.map((h,i)=>Number.isFinite(h.target)&&h.value<=desired[i]+0.5); const cashOk=useCash&&cash<=cashDes+0.5;
+      const tsum=list.reduce((s,h,i)=>s+(ok[i]?h.target:0),0)+(cashOk?cashT:0);
       if(tsum>0) trades=trades.map((x,i)=>x+(ok[i]?rest*list[i].target/tsum:0)); }
   }
   const band=Number(cfg.band)||0.05;
-  const unassigned=Math.max(0,C-trades.reduce((s,x)=>s+Math.max(0,x),0));
-  return {trades,sumT,newT,band,C,unassigned:rebalMode==="contrib"?unassigned:0};
+  const bought=trades.reduce((s,x)=>s+x,0);
+  const cashAfter=useCash?cash+C-bought:0;
+  const unassigned=(rebalMode==="contrib"&&!useCash)?Math.max(0,C-trades.reduce((s,x)=>s+Math.max(0,x),0)):0;
+  return {trades,sumT,newT,band,C,unassigned,useCash,cash,cashT,cashAfter,w,base};
 }
 function renderRebal(list,total){
   const v=$("v-rebal"); v.innerHTML=""; if(!list.length){ if(loaded) emptyState(v); return; }
-  const {trades,sumT,newT,band,C,unassigned}=computeTrades(list,total);
+  const {trades,sumT,newT,band,C,unassigned,useCash,cash,cashT,cashAfter,w,base}=computeTrades(list,total);
   const hasTargets=list.some(h=>Number.isFinite(h.target));
   const p=el("div",{class:"panel"});
   const ctr=el("div",{class:"row-fields",style:"margin-bottom:14px"});
@@ -724,17 +733,20 @@ function renderRebal(list,total){
   const cf=el("div",{class:"field"});cf.append(el("label",{for:"rb-contrib"},"Aporte nuevo (US$)"));const ci=el("input",{id:"rb-contrib",class:"inp n",type:"number",min:"0",step:"100",value:String(contribution||0)});ci.addEventListener("change",()=>{contribution=Math.max(0,parseFloat(ci.value)||0);render();});cf.append(ci);ctr.append(cf);
   const bf=el("div",{class:"field"});bf.append(el("label",{for:"rb-band"},"Banda de tolerancia (pp)"));const bi=el("input",{id:"rb-band",class:"inp n",type:"number",min:"0",step:"0.5",value:fmt1(band*100)});bi.disabled=!canWrite;bi.addEventListener("change",()=>saveCfg({band:Math.max(0,parseFloat(bi.value)||0)/100}));bf.append(bi);ctr.append(bf);
   const of=el("div",{class:"field"});of.append(el("label",{for:"rb-only"},"Mostrar"));const os=el("select",{id:"rb-only",class:"inp"});[["all","Todas las posiciones"],["out","Solo fuera de banda"]].forEach(([k,l])=>{const o=el("option",{value:k},l);if((k==="out")===onlyOut)o.selected=true;os.append(o);});os.addEventListener("change",()=>{onlyOut=os.value==="out";render();});of.append(os);ctr.append(of);
+  const kf=el("div",{class:"field"});kf.append(el("label",{for:"rb-cash"},"Efectivo"));const kl=el("label",{class:"small",style:"display:flex;gap:8px;align-items:center;min-height:38px"});const kc=el("input",{type:"checkbox",id:"rb-cash"});kc.checked=useCash;kc.disabled=!canWrite;kc.addEventListener("change",()=>saveCfg({rebalCash:kc.checked},true));kl.append(kc,document.createTextNode("Lo que falta para 100 % queda en efectivo"));kf.append(kl);ctr.append(kf);
   p.append(ctr);
   if(!hasTargets){p.append(el("div",{class:"status"},canWrite?"Definí un peso objetivo en la columna Objetivo para cada activo que quieras rebalancear. Los que queden sin objetivo se mantienen como están.":"No hay pesos objetivo definidos."));}
-  else if(Math.abs(sumT-1)>0.005){p.append(el("div",{class:"status warn"},"Los objetivos (más el peso actual de los activos sin objetivo) suman "+pct(sumT,1)+". Ajustalos para que sumen 100 %; si no, la compra y la venta no se compensan."));}
+  else if(useCash&&sumT>1.005){p.append(el("div",{class:"status warn"},"Los objetivos (más el peso actual de los activos sin objetivo) suman "+pct(sumT,1)+": superan el 100 %, así que no queda nada para efectivo. Bajá alguno."));}
+  else if(!useCash&&Math.abs(sumT-1)>0.005){p.append(el("div",{class:"status warn"},"Los objetivos (más el peso actual de los activos sin objetivo) suman "+pct(sumT,1)+". Ajustalos para que sumen 100 %, o tildá «Lo que falta para 100 % queda en efectivo»; si no, la compra y la venta no se compensan."));}
+  else if(useCash)p.append(el("div",{class:"status"},"Objetivo de efectivo: "+pct(cashT,1)+" (lo que falta para 100 %). Los pesos se calculan sobre lo invertido más el efectivo ("+usd(base)+")."));
   const sc=el("div",{class:"scroll"});const t=el("table");
   const hr=el("tr");[["Activo"],["Valor US$","n"],["Actual","n"],["Objetivo","n"],["Desvío","n"],["Operación (US$)","n"],["≈ Unidades","n"],["Después","n"]].forEach(([h,c])=>hr.append(el("th",c?{class:c}:{},h)));const th=el("thead");th.append(hr);t.append(th);
   const tb=el("tbody");let buys=0,sells=0;
   list.forEach((h,i)=>{
-    const tgt=Number.isFinite(h.target)?h.target:null; const dev=tgt===null?null:h.w-tgt; const out=dev!==null&&Math.abs(dev)>band;
+    const tgt=Number.isFinite(h.target)?h.target:null; const wi=w[i]; const dev=tgt===null?null:wi-tgt; const out=dev!==null&&Math.abs(dev)>band;
     if(onlyOut&&!out) return;
     const tr=el("tr");const a=el("td");a.append(el("span",{class:"tk"},lblShort(h)));tr.append(a);
-    tr.append(el("td",{class:"n"},fmt(h.value,0)),el("td",{class:"n"},pct(h.w,1)));
+    tr.append(el("td",{class:"n"},fmt(h.value,0)),el("td",{class:"n"},pct(wi,1)));
     const tc=el("td",{class:"n"});
     if(canWrite){const inp=el("input",{id:"tg-"+h.id,class:"inp n tiny",type:"number",step:"0.5",min:"0",max:"100",value:tgt===null?"":fmt1(tgt*100),"aria-label":"Objetivo de "+h.ticker,placeholder:"—"});
       inp.addEventListener("change",()=>{const x=inp.value.trim()===""?null:clamp(parseFloat(inp.value),0,100)/100;saveHolding({...stripCalc(h),target:x},true);});tc.append(inp);}
@@ -748,12 +760,16 @@ function renderRebal(list,total){
     tr.append(el("td",{class:"n"},pct((h.value+(showTrade?tv:0))/newT,1)));
     tb.append(tr);
   });
+  if(useCash){const cw=base>0?cash/base:0,dv=cw-cashT,mv=cashAfter-cash;const tr=el("tr");const a=el("td");a.append(el("span",{class:"tk"},"Efectivo"));tr.append(a,el("td",{class:"n"},fmt(cash,0)),el("td",{class:"n"},pct(cw,1)),el("td",{class:"n muted"},pct(cashT,1)+" (resto)"));
+    const dc=el("td",{class:"n"});dc.append(el("span",{class:"dev-pill"+(Math.abs(dv)>band?" out":"")},spct(dv,1)));tr.append(dc);
+    const tdT=el("td",{class:"n"});if(Math.abs(mv)>=1)tdT.append(el("span",{class:"trade "+(mv>0?"buy":"sell")},mv>0?"Queda en efectivo +"+fmt(mv,0):"Usar "+fmt(-mv,0)+" del efectivo"));else tdT.textContent="—";
+    tr.append(tdT,el("td",{class:"n"},"—"),el("td",{class:"n"},pct(newT>0?cashAfter/newT:0,1)));tb.append(tr);}
   t.append(tb);sc.append(t);p.append(sc);
   const sum=el("p",{class:"small muted",style:"margin-top:12px"});
   sum.textContent="Compras "+usd(buys)+" · Ventas "+usd(sells)+(C>0?" · Aporte "+usd(C):"")+(rebalMode==="contrib"?". En este modo no se vende nada: el aporte va a lo que está por debajo del objetivo.":".");
   p.append(sum);
   if(rebalMode==="contrib"&&unassigned>0.5)p.append(el("div",{class:"status warn"},"Quedan "+usd(unassigned)+" del aporte sin asignar: todos los activos con objetivo ya están en su objetivo o por encima. Para bajar el peso de los que están por encima sin vender, subí el objetivo de otros activos (los objetivos tienen que sumar 100 %) o usá Rebalanceo completo."));
-  if(rebalMode==="contrib"){const over=list.filter(h=>Number.isFinite(h.target)&&h.w-h.target>band);if(over.length){const h=over[0];const need=h.value/h.target-total;p.append(el("p",{class:"note"},"Solo con aportes, para llevar "+lblShort(h)+" a "+pct(h.target,0)+" sin vender haría falta aportar unos "+usd(Math.max(0,need))+" en total."));}}
+  if(rebalMode==="contrib"){const over=list.filter((h,i)=>Number.isFinite(h.target)&&w[i]-h.target>band);if(over.length){const h=over[0];const need=h.value/h.target-base;p.append(el("p",{class:"note"},"Solo con aportes, para llevar "+lblShort(h)+" a "+pct(h.target,0)+" sin vender haría falta aportar unos "+usd(Math.max(0,need))+" en total."));}}
   p.append(el("p",{class:"note"},"Las unidades usan el último precio cargado. El cálculo no incluye comisiones ni impuestos. "+(rebalMode==="full"?"Muestra la operación para llevar cada activo a su objetivo; la banda marca cuáles están lo bastante lejos como para justificar operar.":"")));
   // class roll-up
   const roll=el("div",{class:"panel",style:"margin-top:16px"});roll.append(el("h2",{},"Objetivo por clase de activo"));
