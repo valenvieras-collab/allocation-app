@@ -796,7 +796,15 @@ function renderRebal(list,total){
   sum.textContent="Compras "+usd(buys)+" · Ventas "+usd(sells)+(C>0?" · Aporte "+usd(C):"")+(rebalMode==="contrib"?". En este modo no se vende nada: el aporte va a lo que está por debajo del objetivo.":".");
   p.append(sum);
   if(rebalMode==="contrib"&&unassigned>0.5)p.append(el("div",{class:"status warn"},"Quedan "+usd(unassigned)+" del aporte sin asignar: todos los activos con objetivo ya están en su objetivo o por encima. Para bajar el peso de los que están por encima sin vender, subí el objetivo de otros activos (los objetivos tienen que sumar 100 %) o usá Rebalanceo completo."));
-  if(rebalMode==="contrib"){const over=list.filter((h,i)=>Number.isFinite(h.target)&&w[i]-h.target>band);if(over.length){const h=over[0];const need=h.value/h.target-base;p.append(el("p",{class:"note"},"Solo con aportes, para llevar "+lblShort(h)+" a "+pct(h.target,0)+" sin vender haría falta aportar unos "+usd(Math.max(0,need))+" en total."));}}
+  if(rebalMode==="contrib"&&hasTargets){
+    /* aporte mínimo para que todos los activos lleguen a su objetivo sin vender: lo fija el más pasado (valor ÷ objetivo) */
+    let lim=null,Tneed=base;list.forEach((h,i)=>{if(Number.isFinite(h.target)&&h.target>0&&w[i]>h.target+0.0005){const T=h.value/h.target;if(T>Tneed){Tneed=T;lim=h;}}});
+    const need=Math.ceil(Math.max(0,Tneed-base));
+    const box=el("div",{class:"status"+(lim&&C+1<need?" warn":""),style:"margin-top:10px;display:flex;gap:12px;align-items:center;flex-wrap:wrap"});
+    if(!lim)box.append(el("span",{},"Ningún activo está por encima de su objetivo: cualquier aporte se reparte hacia los objetivos sin vender."));
+    else{const txt=el("span",{style:"flex:1;min-width:260px"});txt.append(document.createTextNode("Aporte necesario para llegar a todos los objetivos sin vender: "),el("b",{},usd(need)),document.createTextNode(". Lo define "+lblShort(lim)+", el más pasado de su objetivo ("+pct(lim.w===undefined?0:w[list.indexOf(lim)],1)+" → "+pct(lim.target,1)+"). Con ese monto la cartera queda en "+usd(Tneed)+(useCash?" contando el efectivo":"")+"."+(C+1>=need?" Con el aporte cargado ya llegás.":"")));box.append(txt);
+      if(Math.abs(C-need)>=1){const bt=el("button",{class:"btn small primary"},"Usar "+usd(need)+" como aporte");bt.onclick=()=>{contribution=need;render();};box.append(bt);}}
+    p.append(box);}
   p.append(el("p",{class:"note"},"Las unidades usan el último precio cargado. El cálculo no incluye comisiones ni impuestos. "+(rebalMode==="full"?"Muestra la operación para llevar cada activo a su objetivo; la banda marca cuáles están lo bastante lejos como para justificar operar.":"")));
   // class roll-up
   const roll=el("div",{class:"panel",style:"margin-top:16px"});roll.append(el("h2",{},"Objetivo por clase de activo"));
