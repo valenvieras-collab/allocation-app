@@ -501,7 +501,7 @@ function renderCartera(list,total){
   p.append(head);
   const sc=el("div",{class:"scroll"}); const t=el("table",{class:"pos-table"});
   const hasCost=list.some(h=>Number(h.cost)>0);
-  const th=el("tr");[["Activo"],["Clase · sector"],["Región"],["Cantidad × precio","n"],["Valor US$","n"],...(hasCost?[["Resultado","n"]]:[]),["Peso","n"],["Obj.","n"],["Vol. / β","n"],[""]].forEach(([h,c])=>th.append(el("th",c?{class:c}:{},h)));
+  const th=el("tr");[["Activo"],["Clase · sector"],["Región"],["Cantidad × precio","n"],...(hasCost?[["Precio medio","n"]]:[]),["Valor US$","n"],...(hasCost?[["Resultado","n"]]:[]),["Peso","n"],["Obj.","n"],["Vol. / β","n"],[""]].forEach(([h,c])=>th.append(el("th",c?{class:c}:{},h)));
   const thead=el("thead");thead.append(th);t.append(thead);
   const tb=el("tbody");
   list.forEach(h=>{
@@ -515,6 +515,7 @@ function renderCartera(list,total){
     else if(h.pricePending||!(Number(h.price)>0)){pr.append(document.createTextNode((h.pricePer?"VN ":"")+fmt(Number(h.qty),Number(h.qty)%1?2:0)+" × …"));pr.append(el("div",{class:"src"},"precio pendiente"));}
     else{pr.append(document.createTextNode((h.pricePer?"VN "+fmt(Number(h.qty),0)+" × "+fmt(Number(h.price),3)+" %":fmt(Number(h.qty),Number(h.qty)<10?4:Number(h.qty)%1?2:0)+" × "+fmt(Number(h.price),2))));if(h.priceDate)pr.append(el("div",{class:"src"},"precio al "+h.priceDate));}
     tr.append(pr);
+    if(hasCost){const td=el("td",{class:"n"});const c=Number(h.cost);if(c>0){td.append(document.createTextNode(fmt(c,h.pricePer?3:2)+(h.pricePer?" %":"")));const px=Number(h.price);if(px>0)td.append(el("div",{class:"src"},"actual "+fmt(px,h.pricePer?3:2)));}else{td.textContent="—";td.title="Cargá el precio promedio de compra con Editar";}tr.append(td);}
     tr.append(el("td",{class:"n"},h.pricePending&&h.assetClass!=="cash"?"—":fmt(h.value,0)));
     if(hasCost){const pl=pnl(h);const td=el("td",{class:"n"});if(pl){td.append(el("span",{class:pl.usd>=0?"pos":"neg"},(pl.usd>=0?"+":"−")+fmt(Math.abs(pl.usd),0)),el("div",{class:"src"},(pl.pct>=0?"+":"")+fmt(pl.pct*100,1)+" %"));}else td.textContent="—";tr.append(td);}
     tr.append(el("td",{class:"n"},pct(h.w,1)),el("td",{class:"n"},Number.isFinite(h.target)?pct(h.target,1):"—"));
