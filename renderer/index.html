@@ -1327,6 +1327,7 @@ function renderPerf(list,total){
     const tr=el("tr");tr.style.fontWeight="600";tr.append(el("td",{},"Total"),el("td"),el("td",{class:"n"},fmt(inv,0)),el("td",{class:"n"},fmt(val,0)),el("td",{class:"n "+(val-inv>=0?"pos":"neg")},(val-inv>=0?"+":"−")+fmt(Math.abs(val-inv),0)),el("td",{class:"n "+(val>=inv?"pos":"neg")},pctS(val/inv-1,1)));t.append(tr);
     const sc=el("div",{class:"scroll"});sc.append(t);pp.append(sc);pp.append(el("p",{class:"note"},"Invertido = cantidad × precio promedio de compra; valor = cantidad × último precio. Solo las posiciones con precio de compra cargado (Editar → Precio promedio de compra). La rentabilidad anual se muestra a partir de un año de tenencia."));v.append(pp);
   }
+  renderRealPerf(v,list);
   const A=histAssets(list);const cash=list.filter(h=>h.assetClass==="cash");
   if(!A.length||!BENCH){needHist(v,"La evaluación de performance necesita la historia de precios de tus activos y del benchmark. Se descarga al abrir la app o con «Actualizar precios».");return;}
   const al=alignMaps([...A.map(h=>HIST[h.id]),BENCH]);if(al.days.length<40){needHist(v);return;}
@@ -1336,7 +1337,7 @@ function renderPerf(list,total){
   const beta=covA(rp,rb)/varA(rb);const te=sdA(rp.map((r,i)=>r-rb[i]))*Math.sqrt(TD);
   const jensen=aP-(rf+beta*(aB-rf));
   const bn=(cfg.bench||"SPY");
-  const pm=panel("Evaluación de la performance","Tu cartera actual (pesos de hoy) mantenida durante "+rangeTxt()+" ("+al.days.length+" días), contra "+bn+". No es tu rendimiento real, que depende de cuándo compraste cada activo.");
+  const pm=panel("Simulación con los pesos de hoy","Tu cartera actual (pesos de hoy) mantenida durante "+rangeTxt()+" ("+al.days.length+" días con datos de todos los activos), contra "+bn+". No es tu rendimiento real (ese está arriba): sirve para medir el riesgo y el estilo de la cartera tal como está hoy.");
   const t=el("table");const hr=el("tr");["Medida","Tu cartera",bn,"Qué mide"].forEach((x,i)=>hr.append(el("th",i&&i<3?{class:"n"}:{},x)));t.append(hr);
   const R_=(l,a,b,q,cls)=>{const tr=el("tr");tr.append(el("td",{style:"font-weight:600"},l),el("td",{class:"n "+(cls||"")},a),el("td",{class:"n"},b),el("td",{class:"small muted",style:"white-space:normal"},q));t.append(tr);};
   R_("Retorno anualizado",pctS(aP,1),pctS(aB,1),"Rendimiento compuesto de la ventana",aP>=aB?"pos":"neg");
@@ -1357,6 +1358,82 @@ function renderPerf(list,total){
   v.append(pm);
 }
 
+/* ---------- rendimiento real desde cada compra (TWR + benchmark espejo) ---------- */
+let RH={key:"",data:null,loading:false};
+function rhRange(days){return days<=350?"1y":days<=715?"2y":days<=1810?"5y":days<=3620?"10y":"max";}
+async function loadRealHist(syms,range,key){
+  try{const r=await window.api.history(syms,range);const data={};syms.forEach(s=>{const x=r&&r[s];if(x&&x.ok&&x.points.length)data[s]=x.points.map(([t,p])=>[Math.floor(t/86400),p]);});RH={key,data,loading:false};}
+  catch(e){RH={key,data:null,loading:false};}
+  render();
+}
+function realPerf(list){
+  const bn=cfg.bench||"SPY";
+  const P0=list.filter(h=>h.assetClass!=="cash"&&h.value>0);
+  const cand=P0.filter(h=>h.buyDate&&priceable(h)&&/^\d{4}-\d{2}-\d{2}$/.test(h.buyDate));
+  const skip=P0.filter(h=>!cand.includes(h)).map(h=>({h,why:!h.buyDate?"sin fecha de compra":"sin historia de precios en Yahoo"}));
+  if(!cand.length||!window.api)return {status:"none",skip,bn};
+  const first=cand.map(h=>h.buyDate).sort()[0];const days=(Date.now()-new Date(first+"T12:00:00"))/864e5;const range=rhRange(days+10);
+  const syms=[...new Set([...cand.map(ySym),bn])];const key=syms.join(",")+"|"+range+"|"+(lastPrices?+lastPrices:0);
+  if(RH.key!==key){if(!RH.loading){RH.loading=true;setTimeout(()=>loadRealHist(syms,range,key),0);}return {status:"loading",skip,bn};}
+  const D=RH.data;if(!D||!D[bn]||D[bn].length<2)return {status:"error",skip,bn};
+  const cal=D[bn].map(x=>x[0]);const L=cal.length-1;
+  const align=ser=>{const a=new Array(cal.length);let j=0,last;for(let k=0;k<cal.length;k++){while(j<ser.length&&ser[j][0]<=cal[k]){last=ser[j][1];j++;}a[k]=last;}return a;};
+  const B=align(D[bn]);const pos=[];
+  cand.forEach(h=>{const s=ySym(h);if(!D[s]){skip.push({h,why:"sin historia de precios en Yahoo"});return;}
+    const arr=align(D[s]);const dd=Math.floor(new Date(h.buyDate+"T12:00:00Z").getTime()/864e5);
+    let k0=cal.findIndex(c=>c>=dd);if(k0<0)k0=L;while(k0<L&&!(arr[k0]>0))k0++;
+    if(!(arr[k0]>0)||!(arr[L]>0)){skip.push({h,why:"sin historia de precios en Yahoo"});return;}
+    const per=Number(h.pricePer)||1,fx=fxOf(h.currency||"USD");
+    const hasC=Number(h.cost)>0&&Number(h.price)>0;
+    const I=hasC?Number(h.qty)*Number(h.cost)/per/fx:h.value*arr[k0]/arr[L];
+    const ret=hasC?Number(h.price)/Number(h.cost)-1:arr[L]/arr[k0]-1;const g=(1+ret)/(arr[L]/arr[k0]); /* g: lleva la serie del cierre del día de compra a tu precio */
+    pos.push({h,k0,I,arr,g,hasC,ret,bret:B[L]/B[k0]-1,days:Math.max(0,Math.round(Date.now()/864e5-dd)),early:cal[0]>dd+5});});
+  if(!pos.length)return {status:"none",skip,bn};
+  const K0=Math.min(...pos.map(p=>p.k0));const idx=[[0,100]],bidx=[[0,100]],rp=[],rb=[];let v=100;
+  const V=(p,k)=>p.I*p.g*p.arr[k]/p.arr[p.k0];
+  for(let k=K0;k<=L;k++){let num=0,den=0;pos.forEach(p=>{if(p.k0<k){num+=V(p,k);den+=V(p,k-1);}else if(p.k0===k){num+=V(p,k);den+=p.I;}});
+    const r=den>0?num/den-1:0;v*=1+r;if(k>K0){rp.push(r);rb.push(B[k]/B[k-1]-1);}idx.push([k-K0+1,v]);bidx.push([k-K0+1,100*B[k]/B[K0]]);}
+  const inv=pos.reduce((s,p)=>s+p.I,0),val=pos.reduce((s,p)=>s+p.I*(1+p.ret),0),shadow=pos.reduce((s,p)=>s+p.I*(1+p.bret),0);
+  const span=(cal[L]-cal[K0]);const tw=v/100-1,tb=B[L]/B[K0]-1;
+  const ann=x=>span>=365?Math.pow(1+x,365/span)-1:NaN;
+  const dd=a=>{let pk=1,c=1,m=0;a.forEach(r=>{c*=1+r;pk=Math.max(pk,c);m=Math.min(m,c/pk-1);});return m;};
+  const beta=rp.length>20?covA(rp,rb)/varA(rb):NaN;
+  const marks={};pos.forEach(p=>{const x=p.k0-K0+1;(marks[x]=marks[x]||[]).push(lblShort(p.h));});
+  return {status:"ok",bn,skip,pos,cal,K0,L,idx,bidx,inv,val,shadow,tw,tb,annP:ann(tw),annB:ann(tb),span,volP:rp.length>20?sdA(rp)*Math.sqrt(TD):NaN,volB:rb.length>20?sdA(rb)*Math.sqrt(TD):NaN,ddP:dd(rp),ddB:dd(rb),beta,marks};
+}
+function renderRealPerf(v,list){
+  const R=realPerf(list);const bn=R.bn;
+  const pm=panel("Tu rendimiento real desde cada compra","Cada activo entra el día que lo compraste. Las compras no cuentan como ganancia (rendimiento ponderado por tiempo) y cada compra se compara con haber puesto la misma plata en "+bn+" ese mismo día.");
+  if(R.status==="none"){pm.append(el("div",{class:"status"},"Cargá la fecha de compra de tus activos (Editar → Fecha de compra) para ver tu rendimiento real contra "+bn+"."));v.append(pm);return;}
+  if(R.status==="loading"){pm.append(el("div",{class:"status"},"Bajando los precios desde la primera compra…"));v.append(pm);return;}
+  if(R.status==="error"){pm.append(el("div",{class:"status warn"},"No se pudieron bajar los precios históricos. Probá con «Actualizar precios»."));v.append(pm);return;}
+  const dif=R.val-R.shadow;
+  const k=el("div",{class:"kpis",style:"margin:4px 0 14px;grid-template-columns:repeat(auto-fit,minmax(190px,1fr))"});
+  const kp=(l,val,s,c)=>{const d=el("div",{class:"kpi"});d.append(el("div",{class:"l"},l),el("div",{class:"v"+(c?" "+c:"")},val),el("div",{class:"s"},s));k.append(d);};
+  kp("Tu cartera hoy",usd(R.val),"invertiste "+usd(R.inv)+" · "+pctS(R.val/R.inv-1,1),R.val>=R.inv?"pos":"neg");
+  kp("Si cada compra iba a "+bn,usd(R.shadow),pctS(R.shadow/R.inv-1,1)+" sobre lo invertido");
+  kp("Diferencia en US$",(dif>=0?"+":"−")+usd(Math.abs(dif)),dif>=0?"a tu favor":"a favor del índice",dif>=0?"pos":"neg");
+  kp("Ponderado por tiempo",pctS(R.tw,1),bn+" "+pctS(R.tb,1)+(Number.isFinite(R.annP)?" · anual "+pctS(R.annP,1)+" vs "+pctS(R.annB,1):"")+" · desde el "+isoToEs(new Date(R.cal[R.K0]*864e5).toISOString().slice(0,10)),R.tw>=R.tb?"pos":"neg");
+  pm.append(k);
+  const lab=x=>{const d=R.cal[Math.max(0,Math.min(R.L,R.K0+Math.round(x)-1))];if(d===undefined)return "";const dt=new Date(d*864e5);return dt.getUTCDate()+"-"+MES[dt.getUTCMonth()]+(R.span>300?"-"+String(dt.getUTCFullYear()).slice(2):"");};
+  const mk=Object.entries(R.marks).map(([x,t])=>{const p=R.idx.find(q=>q[0]===+x)||R.idx[0];return {p,t:t.join(", ")};});
+  if((dif>=0)!==(R.tw>=R.tb))pm.append(el("p",{class:"small muted",style:"margin:0 0 10px"},"Los dos resultados no coinciden por el momento en que pusiste la plata: en US$ pesa más lo que compraste con montos grandes, y el ponderado por tiempo mide cómo rindieron tus elecciones sin importar cuánto pusiste en cada una. "+(dif<0?"Acá, las compras más grandes rindieron menos que el índice.":"Acá, las compras más grandes rindieron más que el índice.")));
+  pm.append(el("h3",{style:"margin-top:4px"},"Evolución de US$ 100 desde la primera compra (ponderado por tiempo)"));
+  pm.append(plotXY({layers:[{type:"line",pts:R.bidx,color:"var(--faint)",width:2},{type:"line",pts:R.idx,color:"var(--accent)",width:2.6},{type:"marks",pts:mk.map(m=>m.p),labels:mk.map(m=>m.t),color:"var(--accent)",fill:"var(--panel)",r:4}],xfmt:lab,yfmt:x=>fmt(x,0),h:300,label:"Rendimiento real"}));
+  pm.append(legend([["var(--accent)","Tu cartera (los puntos son las compras)"],["var(--faint)",bn]]));
+  const t=el("table");const hr=el("tr");[["Medida"],["Tu cartera","n"],[bn,"n"]].forEach(([x,c])=>hr.append(el("th",c?{class:c}:{},x)));t.append(hr);
+  const row=(l,a,b)=>{const tr=el("tr");tr.append(el("td",{},l),el("td",{class:"n"},a),el("td",{class:"n"},b));t.append(tr);};
+  row("Volatilidad anual",pct(R.volP,1),pct(R.volB,1));row("Máxima caída",pct(R.ddP,1),pct(R.ddB,1));row("Beta",fmt(R.beta,2),"1,00");
+  const sc0=el("div",{class:"scroll",style:"margin-top:12px"});sc0.append(t);pm.append(sc0);
+  pm.append(el("h3",{style:"margin-top:16px"},"Cada posición contra "+bn+" desde su compra"));
+  const t2=el("table");const h2=el("tr");[["Activo"],["Compra","n"],["Invertido US$","n"],["Rendimiento","n"],[bn+" mismo período","n"],["Diferencia","n"]].forEach(([x,c])=>h2.append(el("th",c?{class:c}:{},x)));t2.append(h2);
+  [...R.pos].sort((a,b)=>(b.ret-b.bret)-(a.ret-a.bret)).forEach(p=>{const tr=el("tr");const d=p.ret-p.bret;const fc=el("td",{class:"n"},isoToEs(p.h.buyDate));fc.append(el("div",{class:"src"},fmt(p.days,0)+" días"+(p.early?" · historia desde después":"")));
+    tr.append(el("td",{class:"tk"},lblShort(p.h)),fc,el("td",{class:"n"},fmt(p.I,0)),el("td",{class:"n "+(p.ret>=0?"pos":"neg")},pctS(p.ret,1)),el("td",{class:"n"},pctS(p.bret,1)),el("td",{class:"n "+(d>=0?"pos":"neg")},(d>=0?"+":"−")+fmt(Math.abs(d)*100,1)+" pp"));t2.append(tr);});
+  const sc=el("div",{class:"scroll"});sc.append(t2);pm.append(sc);
+  if(R.skip.length)pm.append(el("div",{class:"status warn",style:"margin-top:10px"},"Quedan afuera: "+R.skip.map(x=>lblShort(x.h)+" ("+x.why+")").join(", ")+". Cargá la fecha con Editar para sumarlas."));
+  pm.append(el("p",{class:"note"},"Con precio de compra cargado, el rendimiento de cada activo es contra tu precio promedio (como en Resultado, sin dividendos); sin precio, desde el cierre del día de compra con dividendos. "+bn+" incluye dividendos reinvertidos. Se toma una sola fecha y el precio promedio por activo: si compraste en varias veces, todo cuenta desde la fecha cargada. Sin precio de compra, se toma el cierre de ese día. No incluye el efectivo ni las posiciones que vendiste. Rendimiento anual a partir de un año."));
+  v.append(pm);
+}
 /* ---------- perfil del inversor, AA estratégico y rebalanceo ---------- */
 const QUIZ=[
   {q:"¿Cuál es el horizonte de la inversión?",o:[["Corto, 1 a 3 años",1],["Mediano, 3 a 7 años",2.5],["Largo, más de 7 años",4]]},
