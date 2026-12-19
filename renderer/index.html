@@ -1387,19 +1387,20 @@ function realPerf(list){
     const hasC=Number(h.cost)>0&&Number(h.price)>0;
     const I=hasC?Number(h.qty)*Number(h.cost)/per/fx:h.value*arr[k0]/arr[L];
     const ret=hasC?Number(h.price)/Number(h.cost)-1:arr[L]/arr[k0]-1;const g=(1+ret)/(arr[L]/arr[k0]); /* g: lleva la serie del cierre del día de compra a tu precio */
-    pos.push({h,k0,I,arr,g,hasC,ret,bret:B[L]/B[k0]-1,days:Math.max(0,Math.round(Date.now()/864e5-dd)),early:cal[0]>dd+5});});
+    const bk=hasC&&k0>0?k0-1:k0; /* con precio de compra (operación durante el día), SPY arranca del cierre anterior */
+    pos.push({h,k0,I,arr,g,hasC,ret,bk,bret:B[L]/B[bk]-1,days:Math.max(0,Math.round(Date.now()/864e5-dd)),early:cal[0]>dd+5});});
   if(!pos.length)return {status:"none",skip,bn};
-  const K0=Math.min(...pos.map(p=>p.k0));const idx=[[0,100]],bidx=[[0,100]],rp=[],rb=[];let v=100;
+  const K0=Math.min(...pos.map(p=>p.k0));const BK=Math.min(...pos.filter(p=>p.k0===K0).map(p=>p.bk));const idx=[[0,100]],bidx=[[0,100]],rp=[],rb=[];let v=100;
   const V=(p,k)=>p.I*p.g*p.arr[k]/p.arr[p.k0];
   for(let k=K0;k<=L;k++){let num=0,den=0;pos.forEach(p=>{if(p.k0<k){num+=V(p,k);den+=V(p,k-1);}else if(p.k0===k){num+=V(p,k);den+=p.I;}});
-    const r=den>0?num/den-1:0;v*=1+r;if(k>K0){rp.push(r);rb.push(B[k]/B[k-1]-1);}idx.push([k-K0+1,v]);bidx.push([k-K0+1,100*B[k]/B[K0]]);}
+    const r=den>0?num/den-1:0;v*=1+r;if(k>K0){rp.push(r);rb.push(B[k]/B[k-1]-1);}idx.push([k-K0+1,v]);bidx.push([k-K0+1,100*B[k]/B[BK]]);}
   const inv=pos.reduce((s,p)=>s+p.I,0),val=pos.reduce((s,p)=>s+p.I*(1+p.ret),0),shadow=pos.reduce((s,p)=>s+p.I*(1+p.bret),0);
-  const span=(cal[L]-cal[K0]);const tw=v/100-1,tb=B[L]/B[K0]-1;
+  const span=(cal[L]-cal[BK]);const tw=v/100-1,tb=B[L]/B[BK]-1;
   const ann=x=>span>=365?Math.pow(1+x,365/span)-1:NaN;
   const dd=a=>{let pk=1,c=1,m=0;a.forEach(r=>{c*=1+r;pk=Math.max(pk,c);m=Math.min(m,c/pk-1);});return m;};
   const beta=rp.length>20?covA(rp,rb)/varA(rb):NaN;
   const marks={};pos.forEach(p=>{const x=p.k0-K0+1;(marks[x]=marks[x]||[]).push(lblShort(p.h));});
-  return {status:"ok",bn,skip,pos,cal,K0,L,idx,bidx,inv,val,shadow,tw,tb,annP:ann(tw),annB:ann(tb),span,volP:rp.length>20?sdA(rp)*Math.sqrt(TD):NaN,volB:rb.length>20?sdA(rb)*Math.sqrt(TD):NaN,ddP:dd(rp),ddB:dd(rb),beta,marks};
+  return {status:"ok",bn,skip,pos,cal,K0,BK,L,idx,bidx,inv,val,shadow,tw,tb,annP:ann(tw),annB:ann(tb),span,volP:rp.length>20?sdA(rp)*Math.sqrt(TD):NaN,volB:rb.length>20?sdA(rb)*Math.sqrt(TD):NaN,ddP:dd(rp),ddB:dd(rb),beta,marks};
 }
 function renderRealPerf(v,list){
   const R=realPerf(list);const bn=R.bn;
@@ -1413,9 +1414,9 @@ function renderRealPerf(v,list){
   kp("Tu cartera hoy",usd(R.val),"invertiste "+usd(R.inv)+" · "+pctS(R.val/R.inv-1,1),R.val>=R.inv?"pos":"neg");
   kp("Si cada compra iba a "+bn,usd(R.shadow),pctS(R.shadow/R.inv-1,1)+" sobre lo invertido");
   kp("Diferencia en US$",(dif>=0?"+":"−")+usd(Math.abs(dif)),dif>=0?"a tu favor":"a favor del índice",dif>=0?"pos":"neg");
-  kp("Ponderado por tiempo",pctS(R.tw,1),bn+" "+pctS(R.tb,1)+(Number.isFinite(R.annP)?" · anual "+pctS(R.annP,1)+" vs "+pctS(R.annB,1):"")+" · desde el "+isoToEs(new Date(R.cal[R.K0]*864e5).toISOString().slice(0,10)),R.tw>=R.tb?"pos":"neg");
+  kp("Ponderado por tiempo",pctS(R.tw,1),bn+" "+pctS(R.tb,1)+(Number.isFinite(R.annP)?" · anual "+pctS(R.annP,1)+" vs "+pctS(R.annB,1):"")+" · desde el "+isoToEs(new Date(R.cal[R.BK]*864e5).toISOString().slice(0,10)),R.tw>=R.tb?"pos":"neg");
   pm.append(k);
-  const lab=x=>{const d=R.cal[Math.max(0,Math.min(R.L,R.K0+Math.round(x)-1))];if(d===undefined)return "";const dt=new Date(d*864e5);return dt.getUTCDate()+"-"+MES[dt.getUTCMonth()]+(R.span>300?"-"+String(dt.getUTCFullYear()).slice(2):"");};
+  const lab=x=>{if(Math.abs(x-Math.round(x))>0.01)return "";const d=R.cal[Math.max(0,Math.min(R.L,R.K0+Math.round(x)-1))];if(d===undefined)return "";const dt=new Date(d*864e5);return dt.getUTCDate()+"-"+MES[dt.getUTCMonth()]+(R.span>300?"-"+String(dt.getUTCFullYear()).slice(2):"");};
   const mk=Object.entries(R.marks).map(([x,t])=>{const p=R.idx.find(q=>q[0]===+x)||R.idx[0];return {p,t:t.join(", ")};});
   if((dif>=0)!==(R.tw>=R.tb))pm.append(el("p",{class:"small muted",style:"margin:0 0 10px"},"Los dos resultados no coinciden por el momento en que pusiste la plata: en US$ pesa más lo que compraste con montos grandes, y el ponderado por tiempo mide cómo rindieron tus elecciones sin importar cuánto pusiste en cada una. "+(dif<0?"Acá, las compras más grandes rindieron menos que el índice.":"Acá, las compras más grandes rindieron más que el índice.")));
   pm.append(el("h3",{style:"margin-top:4px"},"Evolución de US$ 100 desde la primera compra (ponderado por tiempo)"));
@@ -1431,7 +1432,7 @@ function renderRealPerf(v,list){
     tr.append(el("td",{class:"tk"},lblShort(p.h)),fc,el("td",{class:"n"},fmt(p.I,0)),el("td",{class:"n "+(p.ret>=0?"pos":"neg")},pctS(p.ret,1)),el("td",{class:"n"},pctS(p.bret,1)),el("td",{class:"n "+(d>=0?"pos":"neg")},(d>=0?"+":"−")+fmt(Math.abs(d)*100,1)+" pp"));t2.append(tr);});
   const sc=el("div",{class:"scroll"});sc.append(t2);pm.append(sc);
   if(R.skip.length)pm.append(el("div",{class:"status warn",style:"margin-top:10px"},"Quedan afuera: "+R.skip.map(x=>lblShort(x.h)+" ("+x.why+")").join(", ")+". Cargá la fecha con Editar para sumarlas."));
-  pm.append(el("p",{class:"note"},"Con precio de compra cargado, el rendimiento de cada activo es contra tu precio promedio (como en Resultado, sin dividendos); sin precio, desde el cierre del día de compra con dividendos. "+bn+" incluye dividendos reinvertidos. Se toma una sola fecha y el precio promedio por activo: si compraste en varias veces, todo cuenta desde la fecha cargada. Sin precio de compra, se toma el cierre de ese día. No incluye el efectivo ni las posiciones que vendiste. Rendimiento anual a partir de un año."));
+  pm.append(el("p",{class:"note"},"Con precio de compra cargado, el rendimiento de cada activo es contra tu precio promedio (como en Resultado, sin dividendos); sin precio, desde el cierre del día de compra con dividendos. "+bn+" incluye dividendos reinvertidos y, si cargaste precio de compra, arranca del cierre del día anterior a tu compra (no hay precios dentro del día), así los dos cuentan el movimiento del día en que compraste. Se toma una sola fecha y el precio promedio por activo: si compraste en varias veces, todo cuenta desde la fecha cargada. Sin precio de compra, se toma el cierre de ese día. No incluye el efectivo ni las posiciones que vendiste. Rendimiento anual a partir de un año."));
   v.append(pm);
 }
 /* ---------- perfil del inversor, AA estratégico y rebalanceo ---------- */
