@@ -1832,10 +1832,9 @@ function renderDraftPanel(D,S,real){
   }
   S.warn.forEach(w=>p.append(el("div",{class:"status warn",style:"margin-top:8px"},w)));
   const A=pfStats(real),B=pfStats(S.list);
-  const cor=otherPfs().map(o=>({name:o.name,a:corrBetween(real,o.hs),b:corrBetween(S.list,o.hs)}));
   p.append(el("h3",{style:"margin:16px 0 6px"},"Cartera real vs. borrador"));
   const t2=el("table",{class:"pos-table"});const h2=el("tr");[["Indicador"],["Real","n"],["Borrador","n"]].forEach(([h,c])=>h2.append(el("th",c?{class:c}:{},h)));t2.append(h2);
-  cmpRows(A,B,cor).forEach(([l,a,b,c])=>{const tr=el("tr");tr.append(el("td",{},l),el("td",{class:"n"},a),el("td",{class:"n"+(c?" "+c:"")},b));t2.append(tr);});
+  cmpRows(A,B,[]).forEach(([l,a,b,c])=>{const tr=el("tr");tr.append(el("td",{},l),el("td",{class:"n"},a),el("td",{class:"n"+(c?" "+c:"")},b));t2.append(tr);});
   const sc2=el("div",{class:"scroll"});sc2.append(t2);p.append(sc2);
   p.append(el("p",{class:"note"},"En verde lo que mejora y en rojo lo que empeora contra la cartera real. Riesgo con el mismo modelo de la pestaña Riesgo; el Sharpe usa retornos esperados por CAPM. Estimaciones, no predicciones."));
   const all=drafts();
