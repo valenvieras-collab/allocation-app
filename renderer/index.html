@@ -1484,6 +1484,13 @@ function saleCalc(s){const per=Number(s.pricePer)||1,fx=fxOf(s.currency||"USD");
   const days=s.buyDate&&s.sellDate?Math.round((new Date(s.sellDate+"T12:00:00")-new Date(s.buyDate+"T12:00:00"))/864e5):null;
   const ann=days&&days>=30&&Number.isFinite(r)?Math.pow(1+r,365/days)-1:NaN;
   return {costU,gross,net,pnl,r,days,ann};}
+/* comisión de Interactive Brokers, plan fijo (IBKR Pro Fixed), acciones y ETF de EE.UU.: US$ 0,005 por acción, mínimo 1, tope 1 % de la operación; más tasas de venta (SEC, FINRA TAF, CAT) */
+const IBKR={perShare:0.005,min:1,cap:0.01,secFrom:"2026-04-04",sec:0.0000206,taf:0.000195,tafMax:9.79,cat:0.000003};
+function ibkrFee(qty,price,date){if(!(qty>0)||!(price>0))return null;const gross=qty*price,r2=x=>Math.round((x+1e-9)*100)/100;
+  const com=Math.max(0.01,r2(Math.min(Math.max(qty*IBKR.perShare,IBKR.min),gross*IBKR.cap)));const d=date||todayIso();
+  const holiday=d>="2026-10-01"&&d<="2026-12-31";const reg=(d>=IBKR.secFrom?gross*IBKR.sec:0)+(holiday?0:Math.min(qty*IBKR.taf,IBKR.tafMax))+qty*IBKR.cat;
+  const tax=reg>0?Math.ceil(reg*100-1e-6)/100:0;return {com,reg:tax,total:r2(com+tax)};}
+function ibkrOk(h){return (h.currency||"USD")==="USD"&&!Number(h.pricePer)&&h.assetClass!=="cripto"&&!["Bono","Cripto","Fondo","Efectivo"].includes(h.vehicle)&&!parseBond(h.ticker)&&!/\.[A-Z]{1,4}$|=|-USD$/.test(String(ySym(h)||h.ticker));}
 function openSellSheet(h){
   const root=$("sheetRoot");root.innerHTML="";
   const shade=el("div",{class:"shade"});const sh=el("div",{class:"sheet",role:"dialog","aria-modal":"true","aria-labelledby":"sl-title"});
@@ -1501,13 +1508,21 @@ function openSellSheet(h){
   const fN=el("textarea",{id:"sl-n",class:"inp",rows:"2",placeholder:"Llegó a mi precio objetivo, cambió la tesis, necesitaba la plata…"});
   const g=el("div",{class:"grid-f"});
   g.append(fld("sl-date","Fecha de venta",fDate),fld("sl-q","Cantidad vendida",fQ,"Tenés "+fmt(q0,q0%1?4:0)+(q0>0?" · podés vender una parte":"")),fld("sl-p","Precio de venta ("+cur+")",fP,"Precio por unidad"),fld("sl-f","Comisión (US$)",fF,"Opcional: lo que cobró el bróker"),fld("sl-c","Precio promedio de compra ("+cur+")",fC),fld("sl-b","Fecha de compra",fB));
-  body.append(g,fld("sl-n","¿Por qué vendí?",fN,"Opcional, pero sirve mucho para aprender de tus decisiones"));
+  const okIb=ibkrOk(h);const ibW=el("label",{class:"small",style:"display:flex;gap:8px;align-items:center;margin:8px 0 2px"});const cIb=el("input",{type:"checkbox",id:"sl-ibkr"});cIb.disabled=!okIb;cIb.checked=okIb&&cfg.sellIbkr!==false;
+  ibW.append(cIb,document.createTextNode("Interactive Brokers: calcular la comisión (plan fijo)"));const ibH=el("div",{class:"hint",id:"sl-ibkr-h",style:"margin-bottom:8px"});let ib=null;
+  const calcIb=()=>{fF.readOnly=cIb.checked;fF.style.opacity=cIb.checked?".7":"";ib=null;
+    if(!okIb){ibH.textContent="El cálculo es para acciones y ETF de EE.UU. en dólares. Para este activo, poné la comisión a mano.";return;}
+    if(!cIb.checked){ibH.textContent="Sin tildar, poné la comisión a mano o dejala vacía.";return;}
+    ib=ibkrFee(numIn(fQ.value),numIn(fP.value),fDate.value);if(!ib){fF.value="";ibH.textContent="Completá cantidad y precio para calcularla.";return;}
+    fF.value=ib.total.toFixed(2).replace(".",",");ibH.textContent="Comisión US$ "+fmt(ib.com,2)+(ib.reg?" + tasas de venta US$ "+fmt(ib.reg,2):"")+". US$ 0,005 por acción, mínimo US$ 1, tope 1 % de la venta.";};
+  cIb.addEventListener("change",()=>{if(!cIb.checked)fF.value="";calcIb();upd();});
+  body.append(g,ibW,ibH,fld("sl-n","¿Por qué vendí?",fN,"Opcional, pero sirve mucho para aprender de tus decisiones"));
   const w=el("label",{class:"small",style:"display:flex;gap:8px;align-items:center;margin-top:6px"});const cCash=el("input",{type:"checkbox",id:"sl-cash"});cCash.checked=true;w.append(cCash,document.createTextNode("Sumar lo cobrado al efectivo en USD de la cartera"));body.append(w);
   const prev=el("div",{class:"status",style:"margin-top:10px"});body.append(prev);
   const err=el("p",{class:"err",role:"alert"});body.append(err);
   const read=()=>({sellDate:fDate.value,qty:numIn(fQ.value),sellPrice:numIn(fP.value),fee:numIn(fF.value)||0,buyPrice:numIn(fC.value),buyDate:fB.value||null,pricePer:h.pricePer||null,currency:cur});
-  const upd=()=>{const s=read();if(!(s.qty>0)||!(s.sellPrice>0)){prev.textContent="Completá cantidad y precio para ver el resultado.";return;}const c=saleCalc(s);
-    prev.innerHTML="";prev.append(document.createTextNode("Cobrás "+usd(c.net)+(s.fee?" (después de "+usd(s.fee)+" de comisión)":"")+". "));
+  const upd=()=>{calcIb();const s=read();if(!(s.qty>0)||!(s.sellPrice>0)){prev.textContent="Completá cantidad y precio para ver el resultado.";return;}const c=saleCalc(s);
+    prev.innerHTML="";prev.append(document.createTextNode("Cobrás "+usd(c.net,s.fee?2:0)+(s.fee?" (después de "+usd(s.fee,2)+" de comisión)":"")+". "));
     if(Number.isFinite(c.pnl)){const b=el("b",{class:c.pnl>=0?"pos":"neg"},(c.pnl>=0?"Ganancia ":"Pérdida ")+usd(Math.abs(c.pnl))+" ("+pctS(c.r,1)+")");prev.append(b);if(c.days!=null)prev.append(document.createTextNode(" en "+fmt(c.days,0)+" días."));}
     else prev.append(document.createTextNode("Cargá el precio de compra para calcular la ganancia."));};
   [fQ,fP,fF,fC,fB,fDate].forEach(i=>i.addEventListener("input",upd));upd();
@@ -1520,7 +1535,8 @@ function openSellSheet(h){
     if(s.buyDate&&s.buyDate>s.sellDate){err.textContent="La fecha de compra no puede ser posterior a la de venta.";return;}
     ok.disabled=true;const c=saleCalc(s);
     const snap=stripCalc(h);
-    const sale={id:"s"+Date.now().toString(36),ticker:h.ticker,name:h.name||"",yahooSymbol:priceable(h)?ySym(h):null,assetClass:h.assetClass,vehicle:h.vehicle,...s,qty:+s.qty,note:fN.value.trim(),toCash:cCash.checked,net:+c.net.toFixed(2),snap,created:new Date().toISOString()};
+    const sale={id:"s"+Date.now().toString(36),ticker:h.ticker,name:h.name||"",yahooSymbol:priceable(h)?ySym(h):null,assetClass:h.assetClass,vehicle:h.vehicle,...s,qty:+s.qty,note:fN.value.trim(),toCash:cCash.checked,net:+c.net.toFixed(2),...(ib?{feeSrc:"IBKR"}:{}),snap,created:new Date().toISOString()};
+    if(okIb&&(cfg.sellIbkr!==false)!==cIb.checked)saveCfg({sellIbkr:cIb.checked},true);
     saveSales([...sales(),sale]);
     const rest=+(q0-s.qty).toFixed(8);
     if(rest<=1e-9)await db.collection("holdings").doc(h.id).delete();
@@ -1567,7 +1583,7 @@ function renderSales(){
   rows.forEach(({s,c,b})=>{const tr=el("tr");const a=el("td");a.append(el("span",{class:"tk"},s.ticker));if(s.name&&s.name!==s.ticker)a.append(el("div",{class:"nm"},s.name));
     const fc=el("td",{class:"n"},s.buyDate?isoToEs(s.buyDate):"—");const fv=el("td",{class:"n"},isoToEs(s.sellDate));if(c.days!=null)fv.append(el("div",{class:"src"},fmt(c.days,0)+" días"));
     const pr=(x)=>Number(x)>0?fmt(Number(x),Number(s.pricePer)?3:2)+(s.currency&&s.currency!=="USD"?" "+s.currency:""):"—";
-    const pv=el("td",{class:"n"},pr(s.sellPrice));if(Number(s.fee)>0)pv.append(el("div",{class:"src"},"comisión "+fmt(Number(s.fee),2)));
+    const pv=el("td",{class:"n"},pr(s.sellPrice));if(Number(s.fee)>0)pv.append(el("div",{class:"src"},"comisión "+fmt(Number(s.fee),2)+(s.feeSrc?" · "+s.feeSrc:"")));
     const dB=Number.isFinite(b)&&Number.isFinite(c.r)?c.r-b:NaN;const bc=el("td",{class:"n"},b===undefined?"…":Number.isFinite(b)?pctS(b,1):"—");if(Number.isFinite(dB))bc.append(el("div",{class:"src "+(dB>=0?"pos":"neg")},(dB>=0?"+":"−")+fmt(Math.abs(dB)*100,1)+" pp"));
     tr.append(a,fc,fv,el("td",{class:"n"},fmt(Number(s.qty),Number(s.qty)%1?4:0)),el("td",{class:"n"},pr(s.buyPrice)),pv,
       el("td",{class:"n "+(c.pnl>=0?"pos":"neg")},Number.isFinite(c.pnl)?(c.pnl>=0?"+":"−")+fmt(Math.abs(c.pnl),2):"—"),el("td",{class:"n "+(c.r>=0?"pos":"neg")},Number.isFinite(c.r)?pctS(c.r,1):"—"),
